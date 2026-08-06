@@ -453,7 +453,6 @@ with tab3:
     st.subheader("3. 🛠️ 나만의 자산배분 샌드박스 & 1900년~역사적 타임머신 시뮬레이터")
     st.markdown("포함하고 싶은 자산을 **체크박스로 직접 선택**하고 비중을 조절하여 기대 수익률과 역사적 성과를 실시간 계산하세요.")
 
-    # All Available Asset List Mapping
     ASSET_OPTIONS = {
         "SP500": "🇺🇸 TIGER 미국S&P500",
         "TECH10": "💻 TIGER 미국테크TOP10",
@@ -468,7 +467,6 @@ with tab3:
 
     st.markdown("##### ☑️ 1. 포트폴리오에 포함할 자산 선택 (체크리스트)")
     
-    # Checkbox Selection UI
     selected_asset_keys = []
     col_chk1, col_chk2, col_chk3 = st.columns(3)
     
@@ -567,7 +565,7 @@ with tab3:
         # ----------------------------------------------------
         st.markdown("---")
         st.markdown("### 🕰️ 1900년~2026년 내 선택 자산 포트폴리오 타임머신 백테스트")
-        st.markdown("위에서 체크박스로 직접 선택하고 설정한 자산 구성으로 **1900년대부터 과거 특정 시점에 투자했다면 현재 얼마가 되었을지** 백테스팅합니다.")
+        st.markdown("위에서 선택하고 설정한 자산 구성으로 **1900년대부터 과거 특정 시점에 투자했다면 현재 얼마가 되었을지** 백테스팅합니다.")
 
         col_tm_opt1, col_tm_opt2 = st.columns(2)
         with col_tm_opt1:
@@ -587,9 +585,39 @@ with tab3:
                 key="tab3_hist_cap_chk"
             )
 
-        # Run Historical Custom Portfolio Simulation for selected assets
+        # CHECKBOX FILTER FOR LOWER TABLE & CHART VISUALIZATION & KPI RECALCULATION
+        st.markdown(f"##### ☑️ 하단 표 및 바 차트 시각화 대상 자산 선택 (체크리스트)")
+        
+        all_breakdown_keys = [k for k, v in custom_weights.items() if v > 0]
+        if not all_breakdown_keys:
+            all_breakdown_keys = selected_asset_keys
+
+        table_selected_keys = []
+        
+        col_tb_chk1, col_tb_chk2, col_tb_chk3 = st.columns(3)
+        for idx, ak in enumerate(all_breakdown_keys):
+            asset_display_name = ETF_TICKERS.get(ak, {}).get("name", ak)
+            col_target = [col_tb_chk1, col_tb_chk2, col_tb_chk3][idx % 3]
+            with col_target:
+                if st.checkbox(asset_display_name, value=True, key=f"tbl_chk_{ak}"):
+                    table_selected_keys.append(ak)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # Dynamic weight re-normalization based ONLY on checked assets in the checklist
+        filtered_weights = {}
+        if table_selected_keys:
+            sum_sel = sum(custom_weights[k] for k in table_selected_keys if k in custom_weights)
+            if sum_sel > 0:
+                filtered_weights = {k: (custom_weights[k] / sum_sel) for k in table_selected_keys}
+            else:
+                filtered_weights = {k: (1.0 / len(table_selected_keys)) for k in table_selected_keys}
+        else:
+            filtered_weights = custom_weights
+
+        # Run Historical Custom Portfolio Simulation ONLY for checked assets
         hist_sim = simulate_custom_historical_portfolio(
-            weights=custom_weights,
+            weights=filtered_weights,
             initial_amount_wan=hist_init_capital_wan,
             start_year=hist_start_year
         )
@@ -601,22 +629,6 @@ with tab3:
             st.metric("2026년 현재 커스텀 자산 가치", f"약 {hist_sim['final_portfolio_value_wan']:,.1f}만 원", delta=f"{hist_sim['total_portfolio_mult']}배 불어남")
         with col_h3:
             st.metric("동 기간 단순 물가상승 허들(CPI)", f"약 {hist_sim['cpi_hurdle_value_wan']:,.1f}만 원", delta=f"물가 {hist_sim['cpi_mult']}배 상승", delta_color="inverse")
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # CHECKBOX FILTER FOR LOWER TABLE & CHART VISUALIZATION
-        st.markdown(f"##### ☑️ 하단 표 및 바 차트 시각화 대상 자산 선택 (체크리스트)")
-        
-        all_breakdown_keys = list(hist_sim["asset_breakdown"].keys())
-        table_selected_keys = []
-        
-        col_tb_chk1, col_tb_chk2, col_tb_chk3 = st.columns(3)
-        for idx, ak in enumerate(all_breakdown_keys):
-            asset_display_name = hist_sim["asset_breakdown"][ak]["name"]
-            col_target = [col_tb_chk1, col_tb_chk2, col_tb_chk3][idx % 3]
-            with col_target:
-                if st.checkbox(asset_display_name, value=True, key=f"tbl_chk_{ak}"):
-                    table_selected_keys.append(ak)
 
         st.markdown("<br>", unsafe_allow_html=True)
 
