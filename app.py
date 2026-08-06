@@ -192,8 +192,8 @@ with tab1:
     st.markdown("---")
 
     # FEATURE: 1900~2026 5-Year Interval Purchasing Power, USD, & Stock Market Converter
-    st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 주가 지수 5년 단위 정밀 비교")
-    st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 1900년대부터 5년 단위 시대별로 얼마의 구매력과 달러 및 증시 가치를 가졌는지 계산합니다.")
+    st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 대표 종목 5년 단위 정밀 비교")
+    st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 1900년대부터 5년 단위 시대별로 얼마의 구매력과 달러 및 증시/개별주 가치를 가졌는지 시각화합니다.")
 
     year_options = list(range(1900, 2025, 5))
     target_year = st.selectbox(
@@ -218,60 +218,106 @@ with tab1:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Stock Market Index & Asset Growth Comparison Graph
-    st.markdown(f"##### 📈 {target_year}년 vs 2026년 거시 경제지표 (CPI, 환율, KOSPI, S&P500) 비교")
+    # CHECKBOX SELECTION FOR TAB 1 TIME MACHINE COMPARISON
+    st.markdown(f"##### ☑️ {target_year}년 vs 2026년 타임머신 비교 대상 지표 & 주요 개별 종목 선택 (체크리스트)")
     
+    col_t1_chk1, col_t1_chk2, col_t1_chk3 = st.columns(3)
+    
+    with col_t1_chk1:
+        chk_cpi = st.checkbox("소비자물가지수 (CPI)", value=True, key="tm_chk_cpi")
+        chk_usdkrw = st.checkbox("원/달러 환율 (KRW/USD)", value=True, key="tm_chk_usdkrw")
+    with col_t1_chk2:
+        chk_kospi = st.checkbox("KOSPI 지수", value=True, key="tm_chk_kospi")
+        chk_sp500 = st.checkbox("S&P 500 지수", value=True, key="tm_chk_sp500")
+    with col_t1_chk3:
+        chk_sec = st.checkbox("삼성전자 (005930)", value=True, key="tm_chk_sec")
+        chk_skhynix = st.checkbox("SK하이닉스 (000660)", value=False, key="tm_chk_skhynix")
+        chk_hyundai = st.checkbox("현대차 (005380)", value=False, key="tm_chk_hyundai")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # Build Comparative Chart & Info based on checkboxes
+    selected_tm_categories = []
+    selected_y_hist = []
+    selected_y_curr = []
+
+    macro_target = HISTORICAL_MACRO[target_year]
+    macro_curr = HISTORICAL_MACRO[2026]
+
+    if chk_cpi:
+        selected_tm_categories.append("CPI 물가지수")
+        selected_y_hist.append(macro_target["cpi"])
+        selected_y_curr.append(macro_curr["cpi"])
+    if chk_usdkrw:
+        selected_tm_categories.append("원/달러 환율")
+        selected_y_hist.append(macro_target["usdkrw"])
+        selected_y_curr.append(macro_curr["usdkrw"])
+    if chk_kospi:
+        selected_tm_categories.append("KOSPI 지수")
+        selected_y_hist.append(macro_target["kospi"])
+        selected_y_curr.append(macro_curr["kospi"])
+    if chk_sp500:
+        selected_tm_categories.append("S&P 500 지수")
+        selected_y_hist.append(macro_target["sp500"])
+        selected_y_curr.append(macro_curr["sp500"])
+    if chk_sec:
+        selected_tm_categories.append("삼성전자 상대가치")
+        selected_y_hist.append(macro_target["sec"])
+        selected_y_curr.append(macro_curr["sec"])
+    if chk_skhynix:
+        selected_tm_categories.append("SK하이닉스 상대가치")
+        selected_y_hist.append(macro_target["skhynix"])
+        selected_y_curr.append(macro_curr["skhynix"])
+    if chk_hyundai:
+        selected_tm_categories.append("현대차 상대가치")
+        selected_y_hist.append(macro_target["hyundai"])
+        selected_y_curr.append(macro_curr["hyundai"])
+
     col_stock_chart, col_stock_info = st.columns([1.2, 1])
 
     with col_stock_chart:
-        fig_stock = go.Figure()
-        
-        categories = ["소비자물가지수(CPI)", "원/달러 환율", "KOSPI 지수", "S&P 500 지수"]
-        y_hist = [conv["hist_cpi"], conv["hist_usdkrw"], conv["hist_kospi"], conv["hist_sp500"]]
-        y_curr = [conv["curr_cpi"], conv["curr_usdkrw"], conv["curr_kospi"], conv["curr_sp500"]]
+        if selected_tm_categories:
+            fig_stock = go.Figure()
+            fig_stock.add_trace(go.Bar(
+                name=f"{target_year}년 기준",
+                x=selected_tm_categories,
+                y=selected_y_hist,
+                marker_color="#94A3B8",
+                text=[f"{v:,.1f}" for v in selected_y_hist],
+                textposition="auto"
+            ))
+            fig_stock.add_trace(go.Bar(
+                name="2026년 현재",
+                x=selected_tm_categories,
+                y=selected_y_curr,
+                marker_color="#6366F1",
+                text=[f"{v:,.1f}" for v in selected_y_curr],
+                textposition="auto"
+            ))
 
-        fig_stock.add_trace(go.Bar(
-            name=f"{target_year}년 기준",
-            x=categories,
-            y=y_hist,
-            marker_color="#94A3B8",
-            text=[f"{v:,.1f}" for v in y_hist],
-            textposition="auto"
-        ))
-        fig_stock.add_trace(go.Bar(
-            name="2026년 현재",
-            x=categories,
-            y=y_curr,
-            marker_color="#6366F1",
-            text=[f"{v:,.1f}" for v in y_curr],
-            textposition="auto"
-        ))
-
-        fig_stock.update_layout(
-            barmode="group",
-            template="plotly_dark",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            height=360,
-            margin=dict(l=20, r=20, t=30, b=20),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-        )
-        st.plotly_chart(fig_stock, use_container_width=True)
+            fig_stock.update_layout(
+                barmode="group",
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                height=380,
+                margin=dict(l=20, r=20, t=30, b=20),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_stock, use_container_width=True)
+        else:
+            st.warning("비교할 지표/종목을 최소 1개 이상 체크해 주세요.")
 
     with col_stock_info:
+        hist_sal_wan = conv['hist_real_salary_wan']
         st.info(f"""
-        💡 **{target_year}년 거시 데이터 & 주가 시뮬레이션**:
+        💡 **{target_year}년 당시 실질 월급({hist_sal_wan:,.1f}만 원)을 체크된 자산에 각각 100% 몰빵 투자했다면 2026년 자산은?**:
 
-        - **소비자물가지수(CPI)**: {target_year}년 **{conv['hist_cpi']}pt** $\\rightarrow$ 현재 **{conv['curr_cpi']}pt** (`{conv['cpi_multiplier']}배` 상승)
-        - **원/달러 환율**: {target_year}년 **{conv['hist_usdkrw']}원/달러** $\\rightarrow$ 현재 **{conv['curr_usdkrw']}원/달러**
-        - **KOSPI 지수**: {target_year}년 **{conv['hist_kospi']:,.1f}pt** $\\rightarrow$ 현재 **{conv['curr_kospi']:,.1f}pt** (`{conv['kospi_multiplier']}배` 상승)
-        - **S&P 500 지수**: {target_year}년 **{conv['hist_sp500']:,.1f}pt** $\\rightarrow$ 현재 **{conv['curr_sp500']:,.1f}pt** (`{conv['sp500_multiplier']}배` 상승)
-
-        ---
-
-        💰 **만약 {target_year}년에 실질 월급을 증시에 투자했다면 현재 자산은?**
-        - **KOSPI 투자 시**: 현재 **`{conv['invested_kospi_value_wan']:,.1f}만 원`**으로 증대
-        - **S&P 500 투자 시**: 현재 **`{conv['invested_sp500_value_wan']:,.1f}만 원`**으로 증대
+        - **KOSPI 지수**: 현재 **`{hist_sal_wan * conv['kospi_multiplier']:,.1f}만 원`** (`{conv['kospi_multiplier']}배`)
+        - **S&P 500 지수**: 현재 **`{hist_sal_wan * conv['sp500_multiplier']:,.1f}만 원`** (`{conv['sp500_multiplier']}배`)
+        - **삼성전자 (005930)**: 현재 **`{hist_sal_wan * conv['sec_multiplier']:,.1f}만 원`** (`{conv['sec_multiplier']}배`)
+        - **SK하이닉스 (000660)**: 현재 **`{hist_sal_wan * conv['skhynix_multiplier']:,.1f}만 원`** (`{conv['skhynix_multiplier']}배`)
+        - **현대차 (005380)**: 현재 **`{hist_sal_wan * conv['hyundai_multiplier']:,.1f}만 원`** (`{conv['hyundai_multiplier']}배`)
         """)
 
     st.markdown("---")
