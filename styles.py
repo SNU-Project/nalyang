@@ -207,7 +207,7 @@ def render_header():
         <div class="header-banner">
             <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;">
                 <div>
-                    <span class="badge">SNU 데이터사이언스대학원 웹 개발 및 시각화</span>
+                    <span class="badge">SNU 데이터사이언스대학원 웹 개발 및 시각화_안나량</span>
                     <div class="header-title">🛡️ RealWage 닥터 - 실질소득 방어 포트폴리오</div>
                 </div>
             </div>
