@@ -97,9 +97,9 @@ ETF_TICKERS = {
     "SP500": {"ticker": "360750", "name": "TIGER 미국S&P500", "default_return": 0.142, "risk": "중고위험"},
     "TECH10": {"ticker": "381180", "name": "TIGER 미국테크TOP10", "default_return": 0.215, "risk": "고위험"},
     "KOSPI200": {"ticker": "069500", "name": "KODEX 200 (코스피 지수)", "default_return": 0.075, "risk": "중위험"},
-    "SEC": {"ticker": "005930", "name": "삼성전자 (코스피 대표주)", "default_return": 0.155, "risk": "중고위험"},
-    "SKHYNIX": {"ticker": "000660", "name": "SK하이닉스 (반도체 대장주)", "default_return": 0.185, "risk": "고위험"},
-    "HYUNDAI": {"ticker": "005380", "name": "현대차 (자동차 대표주)", "default_return": 0.128, "risk": "중고위험"},
+    "SEC": {"ticker": "005930", "name": "삼성전자 (005930)", "default_return": 0.155, "risk": "중고위험"},
+    "SKHYNIX": {"ticker": "000660", "name": "SK하이닉스 (000660)", "default_return": 0.185, "risk": "고위험"},
+    "HYUNDAI": {"ticker": "005380", "name": "현대차 (005380)", "default_return": 0.128, "risk": "중고위험"},
     "BOND10Y": {"ticker": "148070", "name": "KODEX 국고채10년", "default_return": 0.038, "risk": "저위험"},
     "GOLD": {"ticker": "132030", "name": "KODEX 골드선물(H)", "default_return": 0.112, "risk": "중위험"},
     "CASH": {"ticker": "CASH", "name": "시중은행 예적금/CASH", "default_return": 0.033, "risk": "초저위험"},
@@ -205,7 +205,8 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
     us_cpi_ratio = target["us_cpi"] / curr["us_cpi"]
     present_usd_real_in_hist_dollars = present_usd * us_cpi_ratio
 
-    # 3. Stock Market & Individual Stock Multipliers
+    # 3. Normalized Stock Market & Asset Growth Multipliers (Normalized to 1.0 at target_year)
+    usdkrw_multiplier = curr["usdkrw"] / target["usdkrw"] if target["usdkrw"] > 0 else 1.0
     kospi_ratio = curr["kospi"] / target["kospi"] if target["kospi"] > 0 else 1.0
     sp500_ratio = curr["sp500"] / target["sp500"] if target["sp500"] > 0 else 1.0
     sec_ratio = curr["sec"] / target["sec"] if target["sec"] > 0 else 1.0
@@ -223,6 +224,7 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
         "hist_cpi": target["cpi"],
         "curr_cpi": curr["cpi"],
         "cpi_multiplier": round(cpi_multiplier, 2) if cpi_multiplier < 10000 else round(cpi_multiplier, 0),
+        "usdkrw_multiplier": round(usdkrw_multiplier, 2),
         "hist_real_salary_wan": round(hist_real_salary_wan, 4) if hist_real_salary_wan < 1.0 else round(hist_real_salary_wan, 1),
         "hist_real_salary_krw": round(hist_real_salary_krw, 0),
 
@@ -242,7 +244,6 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
         "sp500_multiplier": round(sp500_ratio, 2),
         "invested_sp500_value_wan": round(invested_sp500_value_wan, 1),
 
-        # Individual Stock Multipliers
         "sec_multiplier": round(sec_ratio, 2),
         "skhynix_multiplier": round(skhynix_ratio, 2),
         "hyundai_multiplier": round(hyundai_ratio, 2)
@@ -250,16 +251,12 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
 
 
 def simulate_custom_historical_portfolio(weights: Dict[str, float], initial_amount_wan: float = 3000.0, start_year: int = 1990) -> Dict[str, Any]:
-    """
-    Simulates custom asset allocation portfolio historical growth from start_year (1900~2020) to 2026.
-    """
     target = HISTORICAL_MACRO.get(start_year, HISTORICAL_MACRO[1990])
     curr = HISTORICAL_MACRO[2026]
 
-    # Calculate multiplier per asset class from start_year to 2026
     cpi_mult = curr["cpi"] / target["cpi"]
     sp500_mult = curr["sp500"] / target["sp500"]
-    tech10_mult = sp500_mult * 1.6 # High growth multiplier for tech
+    tech10_mult = sp500_mult * 1.6
     kospi_mult = curr["kospi"] / target["kospi"]
     sec_mult = curr["sec"] / target["sec"]
     skhynix_mult = curr["skhynix"] / target["skhynix"]

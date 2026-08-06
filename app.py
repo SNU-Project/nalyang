@@ -236,62 +236,60 @@ with tab1:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Build Comparative Chart & Info based on checkboxes
+    # Build Comparative Chart & Info based on NORMALIZED MULTIPLIERS (Base = 1.0x in target_year)
     selected_tm_categories = []
     selected_y_hist = []
     selected_y_curr = []
 
-    macro_target = HISTORICAL_MACRO[target_year]
-    macro_curr = HISTORICAL_MACRO[2026]
-
     if chk_cpi:
-        selected_tm_categories.append("CPI 물가지수")
-        selected_y_hist.append(macro_target["cpi"])
-        selected_y_curr.append(macro_curr["cpi"])
+        selected_tm_categories.append("CPI 물가")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["cpi_multiplier"])
     if chk_usdkrw:
         selected_tm_categories.append("원/달러 환율")
-        selected_y_hist.append(macro_target["usdkrw"])
-        selected_y_curr.append(macro_curr["usdkrw"])
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["usdkrw_multiplier"])
     if chk_kospi:
         selected_tm_categories.append("KOSPI 지수")
-        selected_y_hist.append(macro_target["kospi"])
-        selected_y_curr.append(macro_curr["kospi"])
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["kospi_multiplier"])
     if chk_sp500:
         selected_tm_categories.append("S&P 500 지수")
-        selected_y_hist.append(macro_target["sp500"])
-        selected_y_curr.append(macro_curr["sp500"])
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["sp500_multiplier"])
     if chk_sec:
-        selected_tm_categories.append("삼성전자 상대가치")
-        selected_y_hist.append(macro_target["sec"])
-        selected_y_curr.append(macro_curr["sec"])
+        selected_tm_categories.append("삼성전자")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["sec_multiplier"])
     if chk_skhynix:
-        selected_tm_categories.append("SK하이닉스 상대가치")
-        selected_y_hist.append(macro_target["skhynix"])
-        selected_y_curr.append(macro_curr["skhynix"])
+        selected_tm_categories.append("SK하이닉스")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["skhynix_multiplier"])
     if chk_hyundai:
-        selected_tm_categories.append("현대차 상대가치")
-        selected_y_hist.append(macro_target["hyundai"])
-        selected_y_curr.append(macro_curr["hyundai"])
+        selected_tm_categories.append("현대차")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["hyundai_multiplier"])
 
     col_stock_chart, col_stock_info = st.columns([1.2, 1])
 
     with col_stock_chart:
+        st.markdown(f"##### 📈 {target_year}년(=1.0배) 대비 2026년 누적 성장 배수 비교")
         if selected_tm_categories:
             fig_stock = go.Figure()
             fig_stock.add_trace(go.Bar(
-                name=f"{target_year}년 기준",
+                name=f"{target_year}년 기준점",
                 x=selected_tm_categories,
                 y=selected_y_hist,
                 marker_color="#94A3B8",
-                text=[f"{v:,.1f}" for v in selected_y_hist],
+                text=[f"{v:.1f}배" for v in selected_y_hist],
                 textposition="auto"
             ))
             fig_stock.add_trace(go.Bar(
-                name="2026년 현재",
+                name="2026년 현재 배수",
                 x=selected_tm_categories,
                 y=selected_y_curr,
                 marker_color="#6366F1",
-                text=[f"{v:,.1f}" for v in selected_y_curr],
+                text=[f"{v:.1f}배" for v in selected_y_curr],
                 textposition="auto"
             ))
 
@@ -302,6 +300,7 @@ with tab1:
                 plot_bgcolor="rgba(0,0,0,0)",
                 height=380,
                 margin=dict(l=20, r=20, t=30, b=20),
+                yaxis_title="누적 상승 배수 (배)",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
             st.plotly_chart(fig_stock, use_container_width=True)
@@ -311,13 +310,21 @@ with tab1:
     with col_stock_info:
         hist_sal_wan = conv['hist_real_salary_wan']
         st.info(f"""
-        💡 **{target_year}년 당시 실질 월급({hist_sal_wan:,.1f}만 원)을 체크된 자산에 각각 100% 몰빵 투자했다면 2026년 자산은?**:
+        💡 **{target_year}년 누적 성과 요약 ({target_year}년 = 1.0배 기준)**:
 
-        - **KOSPI 지수**: 현재 **`{hist_sal_wan * conv['kospi_multiplier']:,.1f}만 원`** (`{conv['kospi_multiplier']}배`)
-        - **S&P 500 지수**: 현재 **`{hist_sal_wan * conv['sp500_multiplier']:,.1f}만 원`** (`{conv['sp500_multiplier']}배`)
-        - **삼성전자 (005930)**: 현재 **`{hist_sal_wan * conv['sec_multiplier']:,.1f}만 원`** (`{conv['sec_multiplier']}배`)
-        - **SK하이닉스 (000660)**: 현재 **`{hist_sal_wan * conv['skhynix_multiplier']:,.1f}만 원`** (`{conv['skhynix_multiplier']}배`)
-        - **현대차 (005380)**: 현재 **`{hist_sal_wan * conv['hyundai_multiplier']:,.1f}만 원`** (`{conv['hyundai_multiplier']}배`)
+        - **S&P 500 지수**: {target_year}년 대비 **`{conv['sp500_multiplier']}배`** 상승 (+{(conv['sp500_multiplier']-1)*100:,.0f}%)
+        - **KOSPI 지수**: {target_year}년 대비 **`{conv['kospi_multiplier']}배`** 상승 (+{(conv['kospi_multiplier']-1)*100:,.0f}%)
+        - **삼성전자 (005930)**: {target_year}년 대비 **`{conv['sec_multiplier']}배`** 상승
+        - **SK하이닉스 (000660)**: {target_year}년 대비 **`{conv['skhynix_multiplier']}배`** 상승
+        - **현대차 (005380)**: {target_year}년 대비 **`{conv['hyundai_multiplier']}배`** 상승
+        - **CPI 소비자물가**: {target_year}년 대비 **`{conv['cpi_multiplier']}배`** 상승
+
+        ---
+
+        💰 **{target_year}년 실질 월급({hist_sal_wan:,.1f}만 원) 몰빵 투자 결과**:
+        - **S&P 500 투자 시**: 현재 **`{hist_sal_wan * conv['sp500_multiplier']:,.1f}만 원`**
+        - **KOSPI 투자 시**: 현재 **`{hist_sal_wan * conv['kospi_multiplier']:,.1f}만 원`**
+        - **삼성전자 투자 시**: 현재 **`{hist_sal_wan * conv['sec_multiplier']:,.1f}만 원`**
         """)
 
     st.markdown("---")
@@ -489,7 +496,6 @@ with tab3:
     else:
         st.markdown(f"##### 🎛️ 2. 선택된 {len(selected_asset_keys)}개 자산의 비중 조절 (총합 100%)")
         
-        # Calculate initial equal weight recommendation
         default_weight_per_asset = max(int(100 / len(selected_asset_keys)), 5)
         
         custom_weights = {}
@@ -508,7 +514,6 @@ with tab3:
                     key=f"slider_{k}"
                 )
             
-            # Fill unselected as 0
             for k in ASSET_OPTIONS.keys():
                 if k not in selected_asset_keys:
                     raw_weights[k] = 0
