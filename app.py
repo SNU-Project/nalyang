@@ -394,164 +394,201 @@ with tab2:
     st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
 
 # ==========================================
-# TAB 3: CUSTOM SANDBOX SIMULATOR & 1900s TIME MACHINE
+# TAB 3: CUSTOM SANDBOX SIMULATOR WITH CHECKBOXES
 # ==========================================
 with tab3:
     st.subheader("3. 🛠️ 나만의 자산배분 샌드박스 & 1900년~역사적 타임머신 시뮬레이터")
-    st.markdown("S&P500, 코스피 지수, **코스피 대표 개별 종목(삼성전자, SK하이닉스, 현대차)** 및 자산 비중을 조절하며 역사적 수익률과 실질소득 방어력을 시뮬레이션합니다.")
+    st.markdown("포함하고 싶은 자산을 **체크박스로 직접 선택**하고 비중을 조절하여 기대 수익률과 역사적 성과를 실시간 계산하세요.")
 
-    col_sliders, col_sim_results = st.columns([1.2, 1])
-
-    with col_sliders:
-        st.markdown("##### 🎛️ 자산별 비중 조절 (총합 100%)")
-        col_s1, col_s2 = st.columns(2)
-        
-        with col_s1:
-            st.markdown("**[글로벌 지수 & 테크]**")
-            w_sp500 = st.slider("TIGER 미국S&P500 (%)", 0, 100, 25, 5)
-            w_tech10 = st.slider("TIGER 미국테크TOP10 (%)", 0, 100, 15, 5)
-            w_kospi = st.slider("KODEX 200 (코스피 지수) (%)", 0, 100, 10, 5)
-            
-            st.markdown("**[채권, 금 & 예적금]**")
-            w_bond = st.slider("KODEX 국고채10년 (%)", 0, 100, 10, 5)
-            w_gold = st.slider("KODEX 골드선물 (%)", 0, 100, 10, 5)
-            w_cash = st.slider("시중은행 예적금/CASH (%)", 0, 100, 10, 5)
-
-        with col_s2:
-            st.markdown("**[코스피 대표 주식 종목]**")
-            w_sec = st.slider("삼성전자 (005930) (%)", 0, 100, 10, 5)
-            w_skhynix = st.slider("SK하이닉스 (000660) (%)", 0, 100, 5, 5)
-            w_hyundai = st.slider("현대차 (005380) (%)", 0, 100, 5, 5)
-
-        total_weight = w_sp500 + w_tech10 + w_kospi + w_sec + w_skhynix + w_hyundai + w_bond + w_gold + w_cash
-        if total_weight != 100:
-            st.warning(f"⚠️ 현재 설정된 비중의 합이 **{total_weight}%** 입니다. 100%가 되도록 조정해주세요.")
-        else:
-            st.success("✅ 비중 합계 100% 정상")
-
-    custom_weights = {
-        "SP500": w_sp500 / 100.0,
-        "TECH10": w_tech10 / 100.0,
-        "KOSPI200": w_kospi / 100.0,
-        "SEC": w_sec / 100.0,
-        "SKHYNIX": w_skhynix / 100.0,
-        "HYUNDAI": w_hyundai / 100.0,
-        "BOND10Y": w_bond / 100.0,
-        "GOLD": w_gold / 100.0,
-        "CASH": w_cash / 100.0
+    # All Available Asset List Mapping
+    ASSET_OPTIONS = {
+        "SP500": "🇺🇸 TIGER 미국S&P500",
+        "TECH10": "💻 TIGER 미국테크TOP10",
+        "KOSPI200": "🇰🇷 KODEX 200 (코스피 지수)",
+        "SEC": "🔷 삼성전자 (005930)",
+        "SKHYNIX": "🔴 SK하이닉스 (000660)",
+        "HYUNDAI": "🚗 현대차 (005380)",
+        "BOND10Y": "🏛️ KODEX 국고채10년",
+        "GOLD": "🥇 KODEX 골드선물",
+        "CASH": "💵 시중은행 예적금/CASH"
     }
 
-    custom_yield = calculate_portfolio_yield(custom_weights)
-    defense_score = min(round((custom_yield * 100 / max(personal_cpi_pct, 0.1)) * 50, 1), 100.0)
+    st.markdown("##### ☑️ 1. 포트폴리오에 포함할 자산 선택 (체크리스트)")
+    
+    # Checkbox Selection UI
+    selected_asset_keys = []
+    col_chk1, col_chk2, col_chk3 = st.columns(3)
+    
+    default_checked = ["SP500", "TECH10", "KOSPI200", "SEC", "BOND10Y", "CASH"]
 
-    with col_sim_results:
-        st.markdown("##### ⚡ 현재 기준 커스텀 포트폴리오 결과")
-        
-        st.metric("포트폴리오 예상 연 수익률", f"{custom_yield * 100:.2f}%")
-        st.metric("실질소득 방어 점수", f"{defense_score} / 100점")
-
-        invest_amount_wan = st.number_input("투자 시뮬레이션 금액 (만 원)", min_value=100, max_value=50000, value=3000, step=500)
-        annual_passive_wan = (invest_amount_wan * custom_yield)
-        monthly_passive_wan = annual_passive_wan / 12.0
-
-        st.info(
-            f"💵 **{invest_amount_wan:,.0f}만 원** 투자 시:\n\n"
-            f"- **연간 예상 방어 수익**: `+{annual_passive_wan:,.1f}만 원`\n"
-            f"- **월평균 예상 방어 수익**: `+{monthly_passive_wan:,.1f}만 원`"
-        )
-
-        fig_cust = px.pie(
-            values=[v for v in custom_weights.values() if v > 0],
-            names=[ETF_TICKERS[k]["name"] for k, v in custom_weights.items() if v > 0],
-            hole=0.4,
-            color_discrete_sequence=px.colors.qualitative.Bold
-        )
-        fig_cust.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            height=280,
-            margin=dict(l=10, r=10, t=20, b=10)
-        )
-        st.plotly_chart(fig_cust, use_container_width=True)
-
-    # ----------------------------------------------------
-    # NEW FEATURE IN TAB 3: 1900s~2026 HISTORICAL PORTFOLIO TIME MACHINE
-    # ----------------------------------------------------
-    st.markdown("---")
-    st.markdown("### 🕰️ 1900년~2026년 내 커스텀 자산배분 역사적 타임머신 백테스트")
-    st.markdown("위에서 직접 설정한 자산 비중(S&P500, 코스피, 삼성전자, SK하이닉스, 현대차 등)으로 **1900년대부터 과거 특정 시점에 투자했다면 현재 얼마가 되었을지** 실시간 시뮬레이션합니다.")
-
-    col_tm_opt1, col_tm_opt2 = st.columns(2)
-    with col_tm_opt1:
-        hist_start_year = st.selectbox(
-            "타임머신 투자 시작 연도 선택 (1900년 ~ 2020년, 5년 단위)",
-            list(range(1900, 2025, 5)),
-            index=18, # Default 1990
-            key="tab3_hist_year"
-        )
-    with col_tm_opt2:
-        hist_init_capital_wan = st.number_input(
-            f"{hist_start_year}년 당시 초기 투자 금액 (단위: 만 원)",
-            min_value=10,
-            max_value=100000,
-            value=3000,
-            step=500,
-            key="tab3_hist_cap"
-        )
-
-    # Run Historical Custom Portfolio Simulation
-    hist_sim = simulate_custom_historical_portfolio(
-        weights=custom_weights,
-        initial_amount_wan=hist_init_capital_wan,
-        start_year=hist_start_year
-    )
-
-    col_h1, col_h2, col_h3 = st.columns(3)
-    with col_h1:
-        st.metric(f"{hist_start_year}년 초기 투자금", f"{hist_init_capital_wan:,.0f}만 원")
-    with col_h2:
-        st.metric("2026년 현재 커스텀 포트폴리오 자산 가치", f"약 {hist_sim['final_portfolio_value_wan']:,.1f}만 원", delta=f"{hist_sim['total_portfolio_mult']}배 불어남")
-    with col_h3:
-        st.metric("동 기간 단순 물가상승 허들(CPI)", f"약 {hist_sim['cpi_hurdle_value_wan']:,.1f}만 원", delta=f"물가 {hist_sim['cpi_mult']}배 상승", delta_color="inverse")
+    keys_list = list(ASSET_OPTIONS.keys())
+    with col_chk1:
+        for k in keys_list[:3]:
+            if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
+                selected_asset_keys.append(k)
+    with col_chk2:
+        for k in keys_list[3:6]:
+            if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
+                selected_asset_keys.append(k)
+    with col_chk3:
+        for k in keys_list[6:]:
+            if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
+                selected_asset_keys.append(k)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Breakdown Graph of Asset Growth
-    st.markdown(f"##### 📊 {hist_start_year}년 대비 구성 자산별 복리 성장 및 불어난 자산 금액 명세")
-    
-    breakdown_data = []
-    for k, info in hist_sim["asset_breakdown"].items():
-        breakdown_data.append({
-            "자산명": info["name"],
-            "설정 비중 (%)": f"{info['weight_pct']:.1f}%",
-            f"{hist_start_year}년 초기 배분금": f"{info['initial_wan']:,.1f}만 원",
-            "현재 자산 가치": f"{info['final_wan']:,.1f}만 원",
-            "상승 배수": f"{info['multiplier']}배"
-        })
-    
-    col_break_table, col_break_bar = st.columns([1.1, 1])
-    with col_break_table:
-        st.dataframe(pd.DataFrame(breakdown_data), use_container_width=True, hide_index=True)
+    if not selected_asset_keys:
+        st.warning("⚠️ 최소 1개 이상의 자산을 체크박스로 선택해 주세요!")
+        custom_weights = {k: 0.0 for k in ASSET_OPTIONS.keys()}
+    else:
+        st.markdown(f"##### 🎛️ 2. 선택된 {len(selected_asset_keys)}개 자산의 비중 조절 (총합 100%)")
+        
+        # Calculate initial equal weight recommendation
+        default_weight_per_asset = max(int(100 / len(selected_asset_keys)), 5)
+        
+        custom_weights = {}
+        col_sliders1, col_sim_results = st.columns([1.2, 1])
 
-    with col_break_bar:
-        df_bd = pd.DataFrame(hist_sim["asset_breakdown"]).T
-        fig_bd_bar = px.bar(
-            df_bd,
-            x="name",
-            y="final_wan",
-            labels={"name": "자산명", "final_wan": "2026년 자산 가치 (만 원)"},
-            color="multiplier",
-            color_continuous_scale="Viridis"
+        with col_sliders1:
+            raw_weights = {}
+            for k in selected_asset_keys:
+                label_name = ASSET_OPTIONS[k]
+                raw_weights[k] = st.slider(
+                    f"{label_name} 비중 (%)",
+                    min_value=0,
+                    max_value=100,
+                    value=default_weight_per_asset,
+                    step=5,
+                    key=f"slider_{k}"
+                )
+            
+            # Fill unselected as 0
+            for k in ASSET_OPTIONS.keys():
+                if k not in selected_asset_keys:
+                    raw_weights[k] = 0
+
+            total_weight = sum(raw_weights.values())
+            if total_weight != 100:
+                st.warning(f"⚠️ 현재 설정된 비중의 합이 **{total_weight}%** 입니다. (100%가 되도록 슬라이더를 조정해 주세요)")
+            else:
+                st.success("✅ 선택된 자산의 비중 합계 100% 정상")
+
+            custom_weights = {k: v / 100.0 for k, v in raw_weights.items()}
+
+        custom_yield = calculate_portfolio_yield(custom_weights)
+        defense_score = min(round((custom_yield * 100 / max(personal_cpi_pct, 0.1)) * 50, 1), 100.0)
+
+        with col_sim_results:
+            st.markdown("##### ⚡ 선택 자산 포트폴리오 분석 결과")
+            
+            st.metric("포트폴리오 예상 연 수익률", f"{custom_yield * 100:.2f}%")
+            st.metric("실질소득 방어 점수", f"{defense_score} / 100점")
+
+            invest_amount_wan = st.number_input("투자 시뮬레이션 금액 (만 원)", min_value=100, max_value=50000, value=3000, step=500, key="cust_inv_val")
+            annual_passive_wan = (invest_amount_wan * custom_yield)
+            monthly_passive_wan = annual_passive_wan / 12.0
+
+            st.info(
+                f"💵 **{invest_amount_wan:,.0f}만 원** 투자 시:\n\n"
+                f"- **연간 예상 방어 수익**: `+{annual_passive_wan:,.1f}만 원`\n"
+                f"- **월평균 예상 방어 수익**: `+{monthly_passive_wan:,.1f}만 원`"
+            )
+
+            active_weights = {k: v for k, v in custom_weights.items() if v > 0}
+            if active_weights:
+                fig_cust = px.pie(
+                    values=list(active_weights.values()),
+                    names=[ETF_TICKERS[k]["name"] for k in active_weights.keys()],
+                    hole=0.4,
+                    color_discrete_sequence=px.colors.qualitative.Bold
+                )
+                fig_cust.update_layout(
+                    template="plotly_dark",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    height=260,
+                    margin=dict(l=10, r=10, t=20, b=10)
+                )
+                st.plotly_chart(fig_cust, use_container_width=True)
+
+        # ----------------------------------------------------
+        # 1900s~2026 HISTORICAL TIME MACHINE FOR SELECTED ASSETS
+        # ----------------------------------------------------
+        st.markdown("---")
+        st.markdown("### 🕰️ 1900년~2026년 내 선택 자산 포트폴리오 타임머신 백테스트")
+        st.markdown("위에서 체크박스로 직접 선택하고 설정한 자산 구성으로 **1900년대부터 과거 특정 시점에 투자했다면 현재 얼마가 되었을지** 백테스팅합니다.")
+
+        col_tm_opt1, col_tm_opt2 = st.columns(2)
+        with col_tm_opt1:
+            hist_start_year = st.selectbox(
+                "타임머신 투자 시작 연도 선택 (1900년 ~ 2020년, 5년 단위)",
+                list(range(1900, 2025, 5)),
+                index=18, # Default 1990
+                key="tab3_hist_year_chk"
+            )
+        with col_tm_opt2:
+            hist_init_capital_wan = st.number_input(
+                f"{hist_start_year}년 당시 초기 투자 금액 (단위: 만 원)",
+                min_value=10,
+                max_value=100000,
+                value=3000,
+                step=500,
+                key="tab3_hist_cap_chk"
+            )
+
+        # Run Historical Custom Portfolio Simulation for selected assets
+        hist_sim = simulate_custom_historical_portfolio(
+            weights=custom_weights,
+            initial_amount_wan=hist_init_capital_wan,
+            start_year=hist_start_year
         )
-        fig_bd_bar.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            height=300,
-            margin=dict(l=10, r=10, t=20, b=10)
-        )
-        st.plotly_chart(fig_bd_bar, use_container_width=True)
+
+        col_h1, col_h2, col_h3 = st.columns(3)
+        with col_h1:
+            st.metric(f"{hist_start_year}년 초기 투자금", f"{hist_init_capital_wan:,.0f}만 원")
+        with col_h2:
+            st.metric("2026년 현재 커스텀 자산 가치", f"약 {hist_sim['final_portfolio_value_wan']:,.1f}만 원", delta=f"{hist_sim['total_portfolio_mult']}배 불어남")
+        with col_h3:
+            st.metric("동 기간 단순 물가상승 허들(CPI)", f"약 {hist_sim['cpi_hurdle_value_wan']:,.1f}만 원", delta=f"물가 {hist_sim['cpi_mult']}배 상승", delta_color="inverse")
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # Breakdown Graph of Asset Growth
+        st.markdown(f"##### 📊 {hist_start_year}년 대비 선택 자산별 복리 성장 및 불어난 자산 금액 명세")
+        
+        breakdown_data = []
+        for k, info in hist_sim["asset_breakdown"].items():
+            breakdown_data.append({
+                "자산명": info["name"],
+                "설정 비중 (%)": f"{info['weight_pct']:.1f}%",
+                f"{hist_start_year}년 초기 배분금": f"{info['initial_wan']:,.1f}만 원",
+                "현재 자산 가치": f"{info['final_wan']:,.1f}만 원",
+                "상승 배수": f"{info['multiplier']}배"
+            })
+        
+        if breakdown_data:
+            col_break_table, col_break_bar = st.columns([1.1, 1])
+            with col_break_table:
+                st.dataframe(pd.DataFrame(breakdown_data), use_container_width=True, hide_index=True)
+
+            with col_break_bar:
+                df_bd = pd.DataFrame(hist_sim["asset_breakdown"]).T
+                fig_bd_bar = px.bar(
+                    df_bd,
+                    x="name",
+                    y="final_wan",
+                    labels={"name": "자산명", "final_wan": "2026년 자산 가치 (만 원)"},
+                    color="multiplier",
+                    color_continuous_scale="Viridis"
+                )
+                fig_bd_bar.update_layout(
+                    template="plotly_dark",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    height=300,
+                    margin=dict(l=10, r=10, t=20, b=10)
+                )
+                st.plotly_chart(fig_bd_bar, use_container_width=True)
 
 # ==========================================
 # TAB 4: DATA SOURCES & PROJECT SPECS
