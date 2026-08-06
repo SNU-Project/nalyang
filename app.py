@@ -7,7 +7,8 @@ from typing import Dict, Any
 
 from data_loader import (
     fetch_ecos_cpi, fetch_etf_history, calculate_personal_cpi,
-    convert_salary_and_assets, REGIONAL_PROFILES, HISTORICAL_MACRO, ETF_TICKERS
+    convert_salary_and_assets, simulate_custom_historical_portfolio,
+    REGIONAL_PROFILES, HISTORICAL_MACRO, ETF_TICKERS
 )
 from portfolio_engine import (
     calculate_salary_gap, calculate_portfolio_yield, simulate_backtest,
@@ -190,18 +191,15 @@ with tab1:
 
     st.markdown("---")
 
-    # ----------------------------------------------------
     # FEATURE: 1900~2026 5-Year Interval Purchasing Power, USD, & Stock Market Converter
-    # ----------------------------------------------------
     st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 주가 지수 5년 단위 정밀 비교")
     st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 1900년대부터 5년 단위 시대별로 얼마의 구매력과 달러 및 증시 가치를 가졌는지 계산합니다.")
 
-    # 5-Year Interval Options from 1900 to 2020
     year_options = list(range(1900, 2025, 5))
     target_year = st.selectbox(
         "비교 대상 과거 연도 선택 (1900년 ~ 2020년, 5년 단위)",
         year_options,
-        index=18 # Default to 1990
+        index=18 # Default 1990
     )
 
     conv = convert_salary_and_assets(monthly_salary_wan, target_year=target_year)
@@ -396,24 +394,36 @@ with tab2:
     st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
 
 # ==========================================
-# TAB 3: CUSTOM SANDBOX SIMULATOR
+# TAB 3: CUSTOM SANDBOX SIMULATOR & 1900s TIME MACHINE
 # ==========================================
 with tab3:
-    st.subheader("3. 🛠️ 나만의 맞춤 자산배분 샌드박스 시뮬레이터")
-    st.markdown("직접 ETF 및 자산 비중을 조절하며 **기대 수익률**과 **실질소득 방어 점수**를 실시간 계산해 보세요.")
+    st.subheader("3. 🛠️ 나만의 자산배분 샌드박스 & 1900년~역사적 타임머신 시뮬레이터")
+    st.markdown("S&P500, 코스피 지수, **코스피 대표 개별 종목(삼성전자, SK하이닉스, 현대차)** 및 자산 비중을 조절하며 역사적 수익률과 실질소득 방어력을 시뮬레이션합니다.")
 
     col_sliders, col_sim_results = st.columns([1.2, 1])
 
     with col_sliders:
         st.markdown("##### 🎛️ 자산별 비중 조절 (총합 100%)")
-        w_sp500 = st.slider("TIGER 미국S&P500 (%)", 0, 100, 30, 5)
-        w_tech10 = st.slider("TIGER 미국테크TOP10 (%)", 0, 100, 20, 5)
-        w_kospi = st.slider("KODEX 200 (한국 대형주) (%)", 0, 100, 15, 5)
-        w_bond = st.slider("KODEX 국고채10년 (%)", 0, 100, 15, 5)
-        w_gold = st.slider("KODEX 골드선물 (%)", 0, 100, 10, 5)
-        w_cash = st.slider("시중은행 예적금/CASH (%)", 0, 100, 10, 5)
+        col_s1, col_s2 = st.columns(2)
+        
+        with col_s1:
+            st.markdown("**[글로벌 지수 & 테크]**")
+            w_sp500 = st.slider("TIGER 미국S&P500 (%)", 0, 100, 25, 5)
+            w_tech10 = st.slider("TIGER 미국테크TOP10 (%)", 0, 100, 15, 5)
+            w_kospi = st.slider("KODEX 200 (코스피 지수) (%)", 0, 100, 10, 5)
+            
+            st.markdown("**[채권, 금 & 예적금]**")
+            w_bond = st.slider("KODEX 국고채10년 (%)", 0, 100, 10, 5)
+            w_gold = st.slider("KODEX 골드선물 (%)", 0, 100, 10, 5)
+            w_cash = st.slider("시중은행 예적금/CASH (%)", 0, 100, 10, 5)
 
-        total_weight = w_sp500 + w_tech10 + w_kospi + w_bond + w_gold + w_cash
+        with col_s2:
+            st.markdown("**[코스피 대표 주식 종목]**")
+            w_sec = st.slider("삼성전자 (005930) (%)", 0, 100, 10, 5)
+            w_skhynix = st.slider("SK하이닉스 (000660) (%)", 0, 100, 5, 5)
+            w_hyundai = st.slider("현대차 (005380) (%)", 0, 100, 5, 5)
+
+        total_weight = w_sp500 + w_tech10 + w_kospi + w_sec + w_skhynix + w_hyundai + w_bond + w_gold + w_cash
         if total_weight != 100:
             st.warning(f"⚠️ 현재 설정된 비중의 합이 **{total_weight}%** 입니다. 100%가 되도록 조정해주세요.")
         else:
@@ -423,6 +433,9 @@ with tab3:
         "SP500": w_sp500 / 100.0,
         "TECH10": w_tech10 / 100.0,
         "KOSPI200": w_kospi / 100.0,
+        "SEC": w_sec / 100.0,
+        "SKHYNIX": w_skhynix / 100.0,
+        "HYUNDAI": w_hyundai / 100.0,
         "BOND10Y": w_bond / 100.0,
         "GOLD": w_gold / 100.0,
         "CASH": w_cash / 100.0
@@ -432,12 +445,12 @@ with tab3:
     defense_score = min(round((custom_yield * 100 / max(personal_cpi_pct, 0.1)) * 50, 1), 100.0)
 
     with col_sim_results:
-        st.markdown("##### ⚡ 커스텀 포트폴리오 결과")
+        st.markdown("##### ⚡ 현재 기준 커스텀 포트폴리오 결과")
         
         st.metric("포트폴리오 예상 연 수익률", f"{custom_yield * 100:.2f}%")
         st.metric("실질소득 방어 점수", f"{defense_score} / 100점")
 
-        invest_amount_wan = st.number_input("투자 예정 금액 (만 원)", min_value=100, max_value=50000, value=3000, step=500)
+        invest_amount_wan = st.number_input("투자 시뮬레이션 금액 (만 원)", min_value=100, max_value=50000, value=3000, step=500)
         annual_passive_wan = (invest_amount_wan * custom_yield)
         monthly_passive_wan = annual_passive_wan / 12.0
 
@@ -448,10 +461,10 @@ with tab3:
         )
 
         fig_cust = px.pie(
-            values=list(custom_weights.values()),
-            names=[ETF_TICKERS[k]["name"] for k in custom_weights.keys()],
+            values=[v for v in custom_weights.values() if v > 0],
+            names=[ETF_TICKERS[k]["name"] for k, v in custom_weights.items() if v > 0],
             hole=0.4,
-            color_discrete_sequence=px.colors.qualitative.Pastel
+            color_discrete_sequence=px.colors.qualitative.Bold
         )
         fig_cust.update_layout(
             template="plotly_dark",
@@ -461,6 +474,84 @@ with tab3:
             margin=dict(l=10, r=10, t=20, b=10)
         )
         st.plotly_chart(fig_cust, use_container_width=True)
+
+    # ----------------------------------------------------
+    # NEW FEATURE IN TAB 3: 1900s~2026 HISTORICAL PORTFOLIO TIME MACHINE
+    # ----------------------------------------------------
+    st.markdown("---")
+    st.markdown("### 🕰️ 1900년~2026년 내 커스텀 자산배분 역사적 타임머신 백테스트")
+    st.markdown("위에서 직접 설정한 자산 비중(S&P500, 코스피, 삼성전자, SK하이닉스, 현대차 등)으로 **1900년대부터 과거 특정 시점에 투자했다면 현재 얼마가 되었을지** 실시간 시뮬레이션합니다.")
+
+    col_tm_opt1, col_tm_opt2 = st.columns(2)
+    with col_tm_opt1:
+        hist_start_year = st.selectbox(
+            "타임머신 투자 시작 연도 선택 (1900년 ~ 2020년, 5년 단위)",
+            list(range(1900, 2025, 5)),
+            index=18, # Default 1990
+            key="tab3_hist_year"
+        )
+    with col_tm_opt2:
+        hist_init_capital_wan = st.number_input(
+            f"{hist_start_year}년 당시 초기 투자 금액 (단위: 만 원)",
+            min_value=10,
+            max_value=100000,
+            value=3000,
+            step=500,
+            key="tab3_hist_cap"
+        )
+
+    # Run Historical Custom Portfolio Simulation
+    hist_sim = simulate_custom_historical_portfolio(
+        weights=custom_weights,
+        initial_amount_wan=hist_init_capital_wan,
+        start_year=hist_start_year
+    )
+
+    col_h1, col_h2, col_h3 = st.columns(3)
+    with col_h1:
+        st.metric(f"{hist_start_year}년 초기 투자금", f"{hist_init_capital_wan:,.0f}만 원")
+    with col_h2:
+        st.metric("2026년 현재 커스텀 포트폴리오 자산 가치", f"약 {hist_sim['final_portfolio_value_wan']:,.1f}만 원", delta=f"{hist_sim['total_portfolio_mult']}배 불어남")
+    with col_h3:
+        st.metric("동 기간 단순 물가상승 허들(CPI)", f"약 {hist_sim['cpi_hurdle_value_wan']:,.1f}만 원", delta=f"물가 {hist_sim['cpi_mult']}배 상승", delta_color="inverse")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # Breakdown Graph of Asset Growth
+    st.markdown(f"##### 📊 {hist_start_year}년 대비 구성 자산별 복리 성장 및 불어난 자산 금액 명세")
+    
+    breakdown_data = []
+    for k, info in hist_sim["asset_breakdown"].items():
+        breakdown_data.append({
+            "자산명": info["name"],
+            "설정 비중 (%)": f"{info['weight_pct']:.1f}%",
+            f"{hist_start_year}년 초기 배분금": f"{info['initial_wan']:,.1f}만 원",
+            "현재 자산 가치": f"{info['final_wan']:,.1f}만 원",
+            "상승 배수": f"{info['multiplier']}배"
+        })
+    
+    col_break_table, col_break_bar = st.columns([1.1, 1])
+    with col_break_table:
+        st.dataframe(pd.DataFrame(breakdown_data), use_container_width=True, hide_index=True)
+
+    with col_break_bar:
+        df_bd = pd.DataFrame(hist_sim["asset_breakdown"]).T
+        fig_bd_bar = px.bar(
+            df_bd,
+            x="name",
+            y="final_wan",
+            labels={"name": "자산명", "final_wan": "2026년 자산 가치 (만 원)"},
+            color="multiplier",
+            color_continuous_scale="Viridis"
+        )
+        fig_bd_bar.update_layout(
+            template="plotly_dark",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=300,
+            margin=dict(l=10, r=10, t=20, b=10)
+        )
+        st.plotly_chart(fig_bd_bar, use_container_width=True)
 
 # ==========================================
 # TAB 4: DATA SOURCES & PROJECT SPECS
@@ -483,7 +574,7 @@ with tab4:
     | **한국 소비자물가지수 (CPI)** | 통계청 (KOSIS), 한국은행 (ECOS) | 1900~2026년 (5년 단위) 및 실시간 CPI 물가상승률 | [통계청 KOSIS](https://kosis.kr), [한국은행 ECOS API](https://ecos.bok.or.kr) |
     | **원/달러 환율 (USD/KRW)** | 한국은행 (ECOS), Yahoo Finance | 1900~2026년 역사적 원/달러 Exchange Rate | [한국은행 ECOS 731Y001](https://ecos.bok.or.kr) / `FinanceDataReader` |
     | **미국 소비자물가지수 (US CPI)** | 미국 노동통계국 (BLS), FRED | 1900~2026년 미국 달러 실질 구매력 지수 | [FRED US CPI](https://fred.stlouisfed.org) |
-    | **주식 시장 지수 (KOSPI & S&P500)** | 한국거래소 (KRX), S&P Dow Jones Indices | 1900~2026년 증시 백테스팅 & 자산 성장 시각화 | [한국거래소 정보데이터시스템](https://data.krx.co.kr) / `FinanceDataReader` |
+    | **주식 시장 지수 & 대표 개별주** | 한국거래소 (KRX), S&P Dow Jones Indices | KOSPI, S&P500, 삼성전자, SK하이닉스, 현대차 백테스팅 | [한국거래소 정보데이터시스템](https://data.krx.co.kr) / `FinanceDataReader` |
     | **ETF & 예적금 수익률** | 한국거래소, 금융감독원 | 자산 배분 포트폴리오 백테스트 | [금융상품통합비교공시](https://finlife.fss.or.kr) / `FinanceDataReader` |
 
     ---
