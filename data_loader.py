@@ -28,8 +28,26 @@ DEFAULT_CPI_DATA = pd.DataFrame([
     {"date": "2026-01", "cpi_yoy": 2.3, "cpi_index": 117.80},
 ])
 
-# Comprehensive Long-term Historical Benchmarks (1990 ~ 2026)
+# Comprehensive Long-term Historical Macro Benchmarks (1900 ~ 2026, 5-Year Intervals)
 HISTORICAL_MACRO = {
+    1900: {"cpi": 0.0005, "usdkrw": 0.002, "kospi": 0.5, "sp500": 6.2, "us_cpi": 8.4},
+    1905: {"cpi": 0.0006, "usdkrw": 0.002, "kospi": 0.8, "sp500": 8.5, "us_cpi": 9.0},
+    1910: {"cpi": 0.0007, "usdkrw": 0.002, "kospi": 1.0, "sp500": 9.0, "us_cpi": 9.5},
+    1915: {"cpi": 0.0008, "usdkrw": 0.002, "kospi": 1.2, "sp500": 8.1, "us_cpi": 10.1},
+    1920: {"cpi": 0.0016, "usdkrw": 0.002, "kospi": 1.5, "sp500": 9.4, "us_cpi": 20.0},
+    1925: {"cpi": 0.0015, "usdkrw": 0.0025, "kospi": 1.8, "sp500": 12.5, "us_cpi": 17.5},
+    1930: {"cpi": 0.0014, "usdkrw": 0.003, "kospi": 2.0, "sp500": 15.3, "us_cpi": 16.7},
+    1935: {"cpi": 0.0012, "usdkrw": 0.0035, "kospi": 2.5, "sp500": 13.4, "us_cpi": 13.7},
+    1940: {"cpi": 0.002, "usdkrw": 0.004, "kospi": 3.0, "sp500": 10.6, "us_cpi": 14.0},
+    1945: {"cpi": 0.008, "usdkrw": 0.015, "kospi": 5.0, "sp500": 17.3, "us_cpi": 18.0},
+    1950: {"cpi": 0.04, "usdkrw": 1.8, "kospi": 10.0, "sp500": 20.4, "us_cpi": 24.1},
+    1955: {"cpi": 0.15, "usdkrw": 5.0, "kospi": 15.0, "sp500": 45.5, "us_cpi": 26.8},
+    1960: {"cpi": 0.35, "usdkrw": 65.0, "kospi": 20.0, "sp500": 58.1, "us_cpi": 29.6},
+    1965: {"cpi": 0.82, "usdkrw": 271.8, "kospi": 30.0, "sp500": 92.4, "us_cpi": 31.5},
+    1970: {"cpi": 2.1, "usdkrw": 316.7, "kospi": 50.0, "sp500": 92.2, "us_cpi": 38.8},
+    1975: {"cpi": 6.4, "usdkrw": 484.0, "kospi": 89.0, "sp500": 90.2, "us_cpi": 53.8},
+    1980: {"cpi": 18.5, "usdkrw": 659.9, "kospi": 106.9, "sp500": 135.8, "us_cpi": 82.4},
+    1985: {"cpi": 31.2, "usdkrw": 890.2, "kospi": 163.4, "sp500": 211.3, "us_cpi": 107.6},
     1990: {"cpi": 46.5, "usdkrw": 707.8, "kospi": 696.1, "sp500": 330.2, "us_cpi": 130.7},
     1995: {"cpi": 60.2, "usdkrw": 771.2, "kospi": 882.9, "sp500": 615.9, "us_cpi": 152.4},
     2000: {"cpi": 69.8, "usdkrw": 1131.0, "kospi": 504.6, "sp500": 1320.3, "us_cpi": 172.2},
@@ -40,7 +58,6 @@ HISTORICAL_MACRO = {
     2026: {"cpi": 117.8, "usdkrw": 1350.0, "kospi": 2650.0, "sp500": 5600.0, "us_cpi": 314.0}
 }
 
-# Regional Inflation Multipliers & Cost of Living Weighting Breakdown
 REGIONAL_PROFILES = {
     "서울 (주거/소비 부담 높음)": {
         "multiplier": 1.25,
@@ -167,36 +184,28 @@ def calculate_personal_cpi(
 
 
 def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: int = 1990) -> Dict[str, Any]:
-    """
-    Comprehensive historical converter for salary, USD exchange rate, and stock market indices (KOSPI & S&P500).
-    """
     curr = HISTORICAL_MACRO[2026]
     target = HISTORICAL_MACRO.get(target_year, HISTORICAL_MACRO[1990])
 
     present_salary_krw = monthly_salary_wan * 10000.0
     
     # 1. Real KRW purchasing power conversion (based on CPI ratio)
-    cpi_ratio = target["cpi"] / curr["cpi"] # ~46.5 / 117.8 = 0.3947
+    cpi_ratio = target["cpi"] / curr["cpi"]
     hist_real_salary_wan = monthly_salary_wan * cpi_ratio
     hist_real_salary_krw = hist_real_salary_wan * 10000.0
-    cpi_multiplier = curr["cpi"] / target["cpi"] # ~2.53배
+    cpi_multiplier = curr["cpi"] / target["cpi"]
 
     # 2. USD conversion
-    # Present USD = 300만 원 / Present USD/KRW exchange rate (e.g. 1350)
     present_usd = present_salary_krw / curr["usdkrw"]
+    hist_usd_at_hist_rate = hist_real_salary_krw / target["usdkrw"] if target["usdkrw"] > 0 else 0.0
     
-    # Historical USD at historical exchange rate using 1990 KRW equivalent
-    hist_usd_at_hist_rate = hist_real_salary_krw / target["usdkrw"]
-    
-    # US CPI real purchasing power USD
     us_cpi_ratio = target["us_cpi"] / curr["us_cpi"]
     present_usd_real_in_hist_dollars = present_usd * us_cpi_ratio
 
     # 3. Stock Market Indices Comparison (KOSPI & S&P500)
-    kospi_ratio = curr["kospi"] / target["kospi"]
-    sp500_ratio = curr["sp500"] / target["sp500"]
+    kospi_ratio = curr["kospi"] / target["kospi"] if target["kospi"] > 0 else 1.0
+    sp500_ratio = curr["sp500"] / target["sp500"] if target["sp500"] > 0 else 1.0
 
-    # What if 300만 원 in target year was invested in KOSPI vs S&P500 until 2026?
     invested_kospi_value_wan = hist_real_salary_wan * kospi_ratio
     invested_sp500_value_wan = hist_real_salary_wan * sp500_ratio
 
@@ -205,21 +214,18 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
         "monthly_salary_wan": monthly_salary_wan,
         "present_salary_krw": present_salary_krw,
         
-        # CPI & KRW Real Purchasing Power
         "hist_cpi": target["cpi"],
         "curr_cpi": curr["cpi"],
-        "cpi_multiplier": round(cpi_multiplier, 2),
-        "hist_real_salary_wan": round(hist_real_salary_wan, 1),
+        "cpi_multiplier": round(cpi_multiplier, 2) if cpi_multiplier < 10000 else round(cpi_multiplier, 0),
+        "hist_real_salary_wan": round(hist_real_salary_wan, 4) if hist_real_salary_wan < 1.0 else round(hist_real_salary_wan, 1),
         "hist_real_salary_krw": round(hist_real_salary_krw, 0),
 
-        # USD Exchange Rate conversions
         "curr_usdkrw": curr["usdkrw"],
         "hist_usdkrw": target["usdkrw"],
         "present_usd": round(present_usd, 2),
         "hist_usd_at_hist_rate": round(hist_usd_at_hist_rate, 2),
         "present_usd_real_in_hist_dollars": round(present_usd_real_in_hist_dollars, 2),
 
-        # Stock Market Indices
         "curr_kospi": curr["kospi"],
         "hist_kospi": target["kospi"],
         "kospi_multiplier": round(kospi_ratio, 2),

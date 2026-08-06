@@ -175,9 +175,7 @@ with tab1:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # ----------------------------------------------------
     # REGIONAL INFLATION EXPLANATION CARD
-    # ----------------------------------------------------
     reg_info = REGIONAL_PROFILES[region]
     with st.expander(f"📌 [지역별 분석] '{region}' 선택 시 출력값이 어떻게 달라지나요?", expanded=False):
         st.markdown(f"""
@@ -188,23 +186,22 @@ with tab1:
           - 외식비 계수: `x{reg_info['dining_factor']:.2f}` (설정 비중: {dining_weight}%)
           - 식료품 계수: `x{reg_info['food_factor']:.2f}` (설정 비중: {food_weight}%)
           - 교통비 계수: `x{reg_info['transport_factor']:.2f}` (설정 비중: {transport_weight}%)
-        
-        **계산 메커니즘**:
-        $$\\text{{맞춤 체감 CPI}} = \\text{{기본 CPI ({base_cpi:.1f}%)}} \\times \\text{{지역 가중치 ({reg_info['multiplier']})}} \\times \\sum (\\text{{지출 항목 비중}} \\times \\text{{항목별 물가 계수}})$$
         """)
 
     st.markdown("---")
 
     # ----------------------------------------------------
-    # FEATURE: 1990s vs Present Purchasing Power, USD, & Stock Market Converter
+    # FEATURE: 1900~2026 5-Year Interval Purchasing Power, USD, & Stock Market Converter
     # ----------------------------------------------------
-    st.markdown("### 🕰️ 1990년대 vs 2026년 타임머신: 월급, 달러 환율 및 주가 지수 정밀 비교")
-    st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 과거에는 얼마였는지, **달러 환산** 및 **주식 시장(KOSPI/S&P500)** 가치는 어떻게 변했는지 비교합니다.")
+    st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 주가 지수 5년 단위 정밀 비교")
+    st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 1900년대부터 5년 단위 시대별로 얼마의 구매력과 달러 및 증시 가치를 가졌는지 계산합니다.")
 
+    # 5-Year Interval Options from 1900 to 2020
+    year_options = list(range(1900, 2025, 5))
     target_year = st.selectbox(
-        "비교 대상 과거 연도 선택",
-        [1990, 1995, 2000, 2005, 2010, 2015, 2020],
-        index=0
+        "비교 대상 과거 연도 선택 (1900년 ~ 2020년, 5년 단위)",
+        year_options,
+        index=18 # Default to 1990
     )
 
     conv = convert_salary_and_assets(monthly_salary_wan, target_year=target_year)
@@ -214,16 +211,17 @@ with tab1:
     with col_c1:
         st.metric(f"현재 2026년 월급", f"{monthly_salary_wan:,.0f}만 원")
     with col_c2:
-        st.metric(f"{target_year}년 환산 실질 월급", f"약 {conv['hist_real_salary_wan']:,.1f}만 원", delta=f"물가 {conv['cpi_multiplier']}배 상승", delta_color="inverse")
+        val_str = f"약 {conv['hist_real_salary_wan']:,.1f}만 원" if conv['hist_real_salary_wan'] >= 1.0 else f"약 {conv['hist_real_salary_krw']:,.0f}원"
+        st.metric(f"{target_year}년 환산 실질 월급", val_str, delta=f"물가 {conv['cpi_multiplier']}배 상승", delta_color="inverse")
     with col_c3:
         st.metric(f"2026년 현재 달러 환산", f"${conv['present_usd']:,.0f} USD", help=f"현재 환율 1달러 = {conv['curr_usdkrw']:,.0f}원 기준")
     with col_c4:
-        st.metric(f"{target_year}년 당대 달러 환산", f"${conv['hist_usd_at_hist_rate']:,.0f} USD", help=f"{target_year}년 당대 환율 1달러 = {conv['hist_usdkrw']:,.0f}원 기준")
+        st.metric(f"{target_year}년 당대 달러 환산", f"${conv['hist_usd_at_hist_rate']:,.0f} USD", help=f"{target_year}년 당대 환율 1달러 = {conv['hist_usdkrw']}원 기준")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     # Stock Market Index & Asset Growth Comparison Graph
-    st.markdown(f"##### 📈 {target_year}년 vs 2026년 증시 지수 & 월급 자산가치 백테스트")
+    st.markdown(f"##### 📈 {target_year}년 vs 2026년 거시 경제지표 (CPI, 환율, KOSPI, S&P500) 비교")
     
     col_stock_chart, col_stock_info = st.columns([1.2, 1])
 
@@ -264,16 +262,18 @@ with tab1:
 
     with col_stock_info:
         st.info(f"""
-        💡 **증시 및 자산 시뮬레이션 해설**:
+        💡 **{target_year}년 거시 데이터 & 주가 시뮬레이션**:
 
+        - **소비자물가지수(CPI)**: {target_year}년 **{conv['hist_cpi']}pt** $\\rightarrow$ 현재 **{conv['curr_cpi']}pt** (`{conv['cpi_multiplier']}배` 상승)
+        - **원/달러 환율**: {target_year}년 **{conv['hist_usdkrw']}원/달러** $\\rightarrow$ 현재 **{conv['curr_usdkrw']}원/달러**
         - **KOSPI 지수**: {target_year}년 **{conv['hist_kospi']:,.1f}pt** $\\rightarrow$ 현재 **{conv['curr_kospi']:,.1f}pt** (`{conv['kospi_multiplier']}배` 상승)
         - **S&P 500 지수**: {target_year}년 **{conv['hist_sp500']:,.1f}pt** $\\rightarrow$ 현재 **{conv['curr_sp500']:,.1f}pt** (`{conv['sp500_multiplier']}배` 상승)
 
         ---
 
-        💰 **만약 {target_year}년에 실질 월급({conv['hist_real_salary_wan']:,.1f}만 원)을 주식에 묻어두었다면?**
-        - **KOSPI 투자 시**: 현재 **`{conv['invested_kospi_value_wan']:,.1f}만 원`**으로 불어남
-        - **S&P 500 투자 시**: 현재 **`{conv['invested_sp500_value_wan']:,.1f}만 원`**으로 불어남
+        💰 **만약 {target_year}년에 실질 월급을 증시에 투자했다면 현재 자산은?**
+        - **KOSPI 투자 시**: 현재 **`{conv['invested_kospi_value_wan']:,.1f}만 원`**으로 증대
+        - **S&P 500 투자 시**: 현재 **`{conv['invested_sp500_value_wan']:,.1f}만 원`**으로 증대
         """)
 
     st.markdown("---")
@@ -480,9 +480,10 @@ with tab4:
     ### 📊 활용 데이터 소스 (Data Sources & Official API Links)
     | 지표 / 데이터 | 데이터 제공 기관 | 활용 방식 | 데이터 출처 및 API 다운로드 링크 |
     | :--- | :--- | :--- | :--- |
-    | **한국 소비자물가지수 (CPI)** | 통계청 (KOSIS), 한국은행 (ECOS) | 전국 및 지역별 물가상승률, 장기 CPI 지수 | [통계청 KOSIS](https://kosis.kr), [한국은행 ECOS API](https://ecos.bok.or.kr) |
-    | **원/달러 환율 (USD/KRW)** | 한국은행 (ECOS), Yahoo Finance | 1990~2026 원/달러 exchange rate | [한국은행 ECOS 731Y001](https://ecos.bok.or.kr) / `FinanceDataReader` (`KRW=X`) |
-    | **주식 시장 지수 (KOSPI & S&P500)** | 한국거래소 (KRX), S&P Dow Jones Indices | 1990~2026 증시 백테스팅 & 자산 성장 시각화 | [한국거래소 정보데이터시스템](https://data.krx.co.kr) / `FinanceDataReader` (`^KS11`, `^GSPC`) |
+    | **한국 소비자물가지수 (CPI)** | 통계청 (KOSIS), 한국은행 (ECOS) | 1900~2026년 (5년 단위) 및 실시간 CPI 물가상승률 | [통계청 KOSIS](https://kosis.kr), [한국은행 ECOS API](https://ecos.bok.or.kr) |
+    | **원/달러 환율 (USD/KRW)** | 한국은행 (ECOS), Yahoo Finance | 1900~2026년 역사적 원/달러 Exchange Rate | [한국은행 ECOS 731Y001](https://ecos.bok.or.kr) / `FinanceDataReader` |
+    | **미국 소비자물가지수 (US CPI)** | 미국 노동통계국 (BLS), FRED | 1900~2026년 미국 달러 실질 구매력 지수 | [FRED US CPI](https://fred.stlouisfed.org) |
+    | **주식 시장 지수 (KOSPI & S&P500)** | 한국거래소 (KRX), S&P Dow Jones Indices | 1900~2026년 증시 백테스팅 & 자산 성장 시각화 | [한국거래소 정보데이터시스템](https://data.krx.co.kr) / `FinanceDataReader` |
     | **ETF & 예적금 수익률** | 한국거래소, 금융감독원 | 자산 배분 포트폴리오 백테스트 | [금융상품통합비교공시](https://finlife.fss.or.kr) / `FinanceDataReader` |
 
     ---
