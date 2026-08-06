@@ -604,18 +604,38 @@ with tab3:
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # Breakdown Graph of Asset Growth
+        # CHECKBOX FILTER FOR LOWER TABLE & CHART VISUALIZATION
+        st.markdown(f"##### ☑️ 하단 표 및 바 차트 시각화 대상 자산 선택 (체크리스트)")
+        
+        all_breakdown_keys = list(hist_sim["asset_breakdown"].keys())
+        table_selected_keys = []
+        
+        col_tb_chk1, col_tb_chk2, col_tb_chk3 = st.columns(3)
+        for idx, ak in enumerate(all_breakdown_keys):
+            asset_display_name = hist_sim["asset_breakdown"][ak]["name"]
+            col_target = [col_tb_chk1, col_tb_chk2, col_tb_chk3][idx % 3]
+            with col_target:
+                if st.checkbox(asset_display_name, value=True, key=f"tbl_chk_{ak}"):
+                    table_selected_keys.append(ak)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # Breakdown Graph & Table Filtered by Checkbox Selection
         st.markdown(f"##### 📊 {hist_start_year}년 대비 선택 자산별 복리 성장 및 불어난 자산 금액 명세")
         
         breakdown_data = []
-        for k, info in hist_sim["asset_breakdown"].items():
-            breakdown_data.append({
-                "자산명": info["name"],
-                "설정 비중 (%)": f"{info['weight_pct']:.1f}%",
-                f"{hist_start_year}년 초기 배분금": f"{info['initial_wan']:,.1f}만 원",
-                "현재 자산 가치": f"{info['final_wan']:,.1f}만 원",
-                "상승 배수": f"{info['multiplier']}배"
-            })
+        filtered_asset_breakdown = {}
+        for k in table_selected_keys:
+            if k in hist_sim["asset_breakdown"]:
+                info = hist_sim["asset_breakdown"][k]
+                filtered_asset_breakdown[k] = info
+                breakdown_data.append({
+                    "자산명": info["name"],
+                    "설정 비중 (%)": f"{info['weight_pct']:.1f}%",
+                    f"{hist_start_year}년 초기 배분금": f"{info['initial_wan']:,.1f}만 원",
+                    "현재 자산 가치": f"{info['final_wan']:,.1f}만 원",
+                    "상승 배수": f"{info['multiplier']}배"
+                })
         
         if breakdown_data:
             col_break_table, col_break_bar = st.columns([1.1, 1])
@@ -623,7 +643,7 @@ with tab3:
                 st.dataframe(pd.DataFrame(breakdown_data), use_container_width=True, hide_index=True)
 
             with col_break_bar:
-                df_bd = pd.DataFrame(hist_sim["asset_breakdown"]).T
+                df_bd = pd.DataFrame(filtered_asset_breakdown).T
                 fig_bd_bar = px.bar(
                     df_bd,
                     x="name",
@@ -636,10 +656,12 @@ with tab3:
                     template="plotly_dark",
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(0,0,0,0)",
-                    height=300,
+                    height=320,
                     margin=dict(l=10, r=10, t=20, b=10)
                 )
                 st.plotly_chart(fig_bd_bar, use_container_width=True)
+        else:
+            st.warning("하단 표 및 차트에 시각화할 자산을 최소 1개 이상 체크해 주세요.")
 
 # ==========================================
 # TAB 4: DATA SOURCES & PROJECT SPECS
