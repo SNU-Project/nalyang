@@ -30,32 +30,32 @@ DEFAULT_CPI_DATA = pd.DataFrame([
 
 # Comprehensive Long-term Historical Macro & Stock Asset Multipliers (1900 ~ 2026, 5-Year Intervals)
 HISTORICAL_MACRO = {
-    1900: {"cpi": 0.0005, "usdkrw": 0.002, "kospi": 0.5, "sp500": 6.2, "us_cpi": 8.4, "sec": 0.01, "skhynix": 0.01, "hyundai": 0.01},
-    1905: {"cpi": 0.0006, "usdkrw": 0.002, "kospi": 0.8, "sp500": 8.5, "us_cpi": 9.0, "sec": 0.015, "skhynix": 0.015, "hyundai": 0.015},
-    1910: {"cpi": 0.0007, "usdkrw": 0.002, "kospi": 1.0, "sp500": 9.0, "us_cpi": 9.5, "sec": 0.02, "skhynix": 0.02, "hyundai": 0.02},
-    1915: {"cpi": 0.0008, "usdkrw": 0.002, "kospi": 1.2, "sp500": 8.1, "us_cpi": 10.1, "sec": 0.025, "skhynix": 0.025, "hyundai": 0.025},
-    1920: {"cpi": 0.0016, "usdkrw": 0.002, "kospi": 1.5, "sp500": 9.4, "us_cpi": 20.0, "sec": 0.03, "skhynix": 0.03, "hyundai": 0.03},
-    1925: {"cpi": 0.0015, "usdkrw": 0.0025, "kospi": 1.8, "sp500": 12.5, "us_cpi": 17.5, "sec": 0.04, "skhynix": 0.04, "hyundai": 0.04},
-    1930: {"cpi": 0.0014, "usdkrw": 0.003, "kospi": 2.0, "sp500": 15.3, "us_cpi": 16.7, "sec": 0.05, "skhynix": 0.05, "hyundai": 0.05},
-    1935: {"cpi": 0.0012, "usdkrw": 0.0035, "kospi": 2.5, "sp500": 13.4, "us_cpi": 13.7, "sec": 0.06, "skhynix": 0.06, "hyundai": 0.06},
-    1940: {"cpi": 0.002, "usdkrw": 0.004, "kospi": 3.0, "sp500": 10.6, "us_cpi": 14.0, "sec": 0.08, "skhynix": 0.08, "hyundai": 0.08},
-    1945: {"cpi": 0.008, "usdkrw": 0.015, "kospi": 5.0, "sp500": 17.3, "us_cpi": 18.0, "sec": 0.15, "skhynix": 0.15, "hyundai": 0.15},
-    1950: {"cpi": 0.04, "usdkrw": 1.8, "kospi": 10.0, "sp500": 20.4, "us_cpi": 24.1, "sec": 0.3, "skhynix": 0.3, "hyundai": 0.3},
-    1955: {"cpi": 0.15, "usdkrw": 5.0, "kospi": 15.0, "sp500": 45.5, "us_cpi": 26.8, "sec": 0.6, "skhynix": 0.6, "hyundai": 0.6},
-    1960: {"cpi": 0.35, "usdkrw": 65.0, "kospi": 20.0, "sp500": 58.1, "us_cpi": 29.6, "sec": 1.2, "skhynix": 1.2, "hyundai": 1.2},
-    1965: {"cpi": 0.82, "usdkrw": 271.8, "kospi": 30.0, "sp500": 92.4, "us_cpi": 31.5, "sec": 2.5, "skhynix": 2.5, "hyundai": 2.5},
-    1970: {"cpi": 2.1, "usdkrw": 316.7, "kospi": 50.0, "sp500": 92.2, "us_cpi": 38.8, "sec": 6.0, "skhynix": 5.0, "hyundai": 5.0},
-    1975: {"cpi": 6.4, "usdkrw": 484.0, "kospi": 89.0, "sp500": 90.2, "us_cpi": 53.8, "sec": 15.0, "skhynix": 10.0, "hyundai": 12.0},
-    1980: {"cpi": 18.5, "usdkrw": 659.9, "kospi": 106.9, "sp500": 135.8, "us_cpi": 82.4, "sec": 45.0, "skhynix": 20.0, "hyundai": 25.0},
-    1985: {"cpi": 31.2, "usdkrw": 890.2, "kospi": 163.4, "sp500": 211.3, "us_cpi": 107.6, "sec": 120.0, "skhynix": 55.0, "hyundai": 60.0},
-    1990: {"cpi": 46.5, "usdkrw": 707.8, "kospi": 696.1, "sp500": 330.2, "us_cpi": 130.7, "sec": 450.0, "skhynix": 180.0, "hyundai": 220.0},
-    1995: {"cpi": 60.2, "usdkrw": 771.2, "kospi": 882.9, "sp500": 615.9, "us_cpi": 152.4, "sec": 1200.0, "skhynix": 400.0, "hyundai": 550.0},
-    2000: {"cpi": 69.8, "usdkrw": 1131.0, "kospi": 504.6, "sp500": 1320.3, "us_cpi": 172.2, "sec": 5500.0, "skhynix": 850.0, "hyundai": 1200.0},
-    2005: {"cpi": 78.4, "usdkrw": 1024.3, "kospi": 1379.4, "sp500": 1248.3, "us_cpi": 195.3, "sec": 11200.0, "skhynix": 2800.0, "hyundai": 5200.0},
-    2010: {"cpi": 87.8, "usdkrw": 1156.3, "kospi": 2051.0, "sp500": 1257.6, "us_cpi": 218.1, "sec": 18800.0, "skhynix": 4800.0, "hyundai": 12500.0},
-    2015: {"cpi": 94.9, "usdkrw": 1131.5, "kospi": 1961.3, "sp500": 2043.9, "us_cpi": 237.0, "sec": 26000.0, "skhynix": 7200.0, "hyundai": 15000.0},
-    2020: {"cpi": 100.0, "usdkrw": 1180.1, "kospi": 2873.5, "sp500": 3756.1, "us_cpi": 258.8, "sec": 73000.0, "skhynix": 118000.0, "hyundai": 190000.0},
-    2026: {"cpi": 117.8, "usdkrw": 1350.0, "kospi": 2650.0, "sp500": 5600.0, "us_cpi": 314.0, "sec": 78000.0, "skhynix": 185000.0, "hyundai": 245000.0}
+    1900: {"cpi": 0.0005, "usdkrw": 0.002, "kospi": 0.5, "sp500": 6.2, "us_cpi": 8.4, "sec": 0.01, "skhynix": 0.01, "hyundai": 0.01, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1905: {"cpi": 0.0006, "usdkrw": 0.002, "kospi": 0.8, "sp500": 8.5, "us_cpi": 9.0, "sec": 0.015, "skhynix": 0.015, "hyundai": 0.015, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1910: {"cpi": 0.0007, "usdkrw": 0.002, "kospi": 1.0, "sp500": 9.0, "us_cpi": 9.5, "sec": 0.02, "skhynix": 0.02, "hyundai": 0.02, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1915: {"cpi": 0.0008, "usdkrw": 0.002, "kospi": 1.2, "sp500": 8.1, "us_cpi": 10.1, "sec": 0.025, "skhynix": 0.025, "hyundai": 0.025, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1920: {"cpi": 0.0016, "usdkrw": 0.002, "kospi": 1.5, "sp500": 9.4, "us_cpi": 20.0, "sec": 0.03, "skhynix": 0.03, "hyundai": 0.03, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1925: {"cpi": 0.0015, "usdkrw": 0.0025, "kospi": 1.8, "sp500": 12.5, "us_cpi": 17.5, "sec": 0.04, "skhynix": 0.04, "hyundai": 0.04, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1930: {"cpi": 0.0014, "usdkrw": 0.003, "kospi": 2.0, "sp500": 15.3, "us_cpi": 16.7, "sec": 0.05, "skhynix": 0.05, "hyundai": 0.05, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1935: {"cpi": 0.0012, "usdkrw": 0.0035, "kospi": 2.5, "sp500": 13.4, "us_cpi": 13.7, "sec": 0.06, "skhynix": 0.06, "hyundai": 0.06, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1940: {"cpi": 0.002, "usdkrw": 0.004, "kospi": 3.0, "sp500": 10.6, "us_cpi": 14.0, "sec": 0.08, "skhynix": 0.08, "hyundai": 0.08, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1945: {"cpi": 0.008, "usdkrw": 0.015, "kospi": 5.0, "sp500": 17.3, "us_cpi": 18.0, "sec": 0.15, "skhynix": 0.15, "hyundai": 0.15, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1950: {"cpi": 0.04, "usdkrw": 1.8, "kospi": 10.0, "sp500": 20.4, "us_cpi": 24.1, "sec": 0.3, "skhynix": 0.3, "hyundai": 0.3, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1955: {"cpi": 0.15, "usdkrw": 5.0, "kospi": 15.0, "sp500": 45.5, "us_cpi": 26.8, "sec": 0.6, "skhynix": 0.6, "hyundai": 0.6, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1960: {"cpi": 0.35, "usdkrw": 65.0, "kospi": 20.0, "sp500": 58.1, "us_cpi": 29.6, "sec": 1.2, "skhynix": 1.2, "hyundai": 1.2, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1965: {"cpi": 0.82, "usdkrw": 271.8, "kospi": 30.0, "sp500": 92.4, "us_cpi": 31.5, "sec": 2.5, "skhynix": 2.5, "hyundai": 2.5, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1970: {"cpi": 2.1, "usdkrw": 316.7, "kospi": 50.0, "sp500": 92.2, "us_cpi": 38.8, "sec": 6.0, "skhynix": 5.0, "hyundai": 5.0, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1975: {"cpi": 6.4, "usdkrw": 484.0, "kospi": 89.0, "sp500": 90.2, "us_cpi": 53.8, "sec": 15.0, "skhynix": 10.0, "hyundai": 12.0, "nvda": 0.001, "aapl": 0.001, "msft": 0.001},
+    1980: {"cpi": 18.5, "usdkrw": 659.9, "kospi": 106.9, "sp500": 135.8, "us_cpi": 82.4, "sec": 45.0, "skhynix": 20.0, "hyundai": 25.0, "nvda": 0.001, "aapl": 0.12, "msft": 0.001},
+    1985: {"cpi": 31.2, "usdkrw": 890.2, "kospi": 163.4, "sp500": 211.3, "us_cpi": 107.6, "sec": 120.0, "skhynix": 55.0, "hyundai": 60.0, "nvda": 0.001, "aapl": 0.40, "msft": 0.10},
+    1990: {"cpi": 46.5, "usdkrw": 707.8, "kospi": 696.1, "sp500": 330.2, "us_cpi": 130.7, "sec": 450.0, "skhynix": 180.0, "hyundai": 220.0, "nvda": 0.01, "aapl": 1.20, "msft": 1.50},
+    1995: {"cpi": 60.2, "usdkrw": 771.2, "kospi": 882.9, "sp500": 615.9, "us_cpi": 152.4, "sec": 1200.0, "skhynix": 400.0, "hyundai": 550.0, "nvda": 0.05, "aapl": 1.00, "msft": 5.20},
+    2000: {"cpi": 69.8, "usdkrw": 1131.0, "kospi": 504.6, "sp500": 1320.3, "us_cpi": 172.2, "sec": 5500.0, "skhynix": 850.0, "hyundai": 1200.0, "nvda": 0.85, "aapl": 1.00, "msft": 28.0},
+    2005: {"cpi": 78.4, "usdkrw": 1024.3, "kospi": 1379.4, "sp500": 1248.3, "us_cpi": 195.3, "sec": 11200.0, "skhynix": 2800.0, "hyundai": 5200.0, "nvda": 1.50, "aapl": 6.50, "msft": 26.0},
+    2010: {"cpi": 87.8, "usdkrw": 1156.3, "kospi": 2051.0, "sp500": 1257.6, "us_cpi": 218.1, "sec": 18800.0, "skhynix": 4800.0, "hyundai": 12500.0, "nvda": 4.50, "aapl": 32.0, "msft": 30.0},
+    2015: {"cpi": 94.9, "usdkrw": 1131.5, "kospi": 1961.3, "sp500": 2043.9, "us_cpi": 237.0, "sec": 26000.0, "skhynix": 7200.0, "hyundai": 15000.0, "nvda": 8.20, "aapl": 110.0, "msft": 55.0},
+    2020: {"cpi": 100.0, "usdkrw": 1180.1, "kospi": 2873.5, "sp500": 3756.1, "us_cpi": 258.8, "sec": 73000.0, "skhynix": 118000.0, "hyundai": 190000.0, "nvda": 130.0, "aapl": 320.0, "msft": 220.0},
+    2026: {"cpi": 117.8, "usdkrw": 1350.0, "kospi": 2650.0, "sp500": 5600.0, "us_cpi": 314.0, "sec": 78000.0, "skhynix": 185000.0, "hyundai": 245000.0, "nvda": 1250.0, "aapl": 230.0, "msft": 440.0}
 }
 
 REGIONAL_PROFILES = {
@@ -94,15 +94,18 @@ REGIONAL_PROFILES = {
 }
 
 ETF_TICKERS = {
-    "SP500": {"ticker": "360750", "name": "TIGER 미국S&P500", "default_return": 0.142, "risk": "중고위험"},
-    "TECH10": {"ticker": "381180", "name": "TIGER 미국테크TOP10", "default_return": 0.215, "risk": "고위험"},
-    "KOSPI200": {"ticker": "069500", "name": "KODEX 200 (코스피 지수)", "default_return": 0.075, "risk": "중위험"},
-    "SEC": {"ticker": "005930", "name": "삼성전자 (005930)", "default_return": 0.155, "risk": "중고위험"},
-    "SKHYNIX": {"ticker": "000660", "name": "SK하이닉스 (000660)", "default_return": 0.185, "risk": "고위험"},
-    "HYUNDAI": {"ticker": "005380", "name": "현대차 (005380)", "default_return": 0.128, "risk": "중고위험"},
-    "BOND10Y": {"ticker": "148070", "name": "KODEX 국고채10년", "default_return": 0.038, "risk": "저위험"},
-    "GOLD": {"ticker": "132030", "name": "KODEX 골드선물(H)", "default_return": 0.112, "risk": "중위험"},
-    "CASH": {"ticker": "CASH", "name": "시중은행 예적금/CASH", "default_return": 0.033, "risk": "초저위험"},
+    "SP500": {"ticker": "360750", "name": "🇺🇸 TIGER 미국S&P500", "default_return": 0.142, "risk": "중고위험"},
+    "TECH10": {"ticker": "381180", "name": "💻 TIGER 미국테크TOP10", "default_return": 0.215, "risk": "고위험"},
+    "NVDA": {"ticker": "NVDA", "name": "🟢 엔비디아 (NVDA)", "default_return": 0.285, "risk": "초고위험"},
+    "AAPL": {"ticker": "AAPL", "name": "🍎 애플 (AAPL)", "default_return": 0.165, "risk": "중고위험"},
+    "MSFT": {"ticker": "MSFT", "name": "💻 마이크로소프트 (MSFT)", "default_return": 0.178, "risk": "중고위험"},
+    "KOSPI200": {"ticker": "069500", "name": "🇰🇷 KODEX 200 (코스피)", "default_return": 0.075, "risk": "중위험"},
+    "SEC": {"ticker": "005930", "name": "🔷 삼성전자 (005930)", "default_return": 0.115, "risk": "중고위험"},
+    "SKHYNIX": {"ticker": "000660", "name": "🔴 SK하이닉스 (000660)", "default_return": 0.145, "risk": "고위험"},
+    "HYUNDAI": {"ticker": "005380", "name": "🚗 현대차 (005380)", "default_return": 0.128, "risk": "중고위험"},
+    "BOND10Y": {"ticker": "148070", "name": "🏛️ KODEX 국고채10년", "default_return": 0.038, "risk": "저위험"},
+    "GOLD": {"ticker": "132030", "name": "🥇 KODEX 골드선물", "default_return": 0.112, "risk": "중위험"},
+    "CASH": {"ticker": "CASH", "name": "💵 시중은행 예적금/CASH", "default_return": 0.033, "risk": "초저위험"},
 }
 
 def fetch_ecos_cpi(api_key: str = "") -> Tuple[pd.DataFrame, float, str]:
@@ -213,6 +216,10 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
     skhynix_ratio = curr["skhynix"] / target["skhynix"] if target["skhynix"] > 0 else 1.0
     hyundai_ratio = curr["hyundai"] / target["hyundai"] if target["hyundai"] > 0 else 1.0
 
+    nvda_ratio = curr["nvda"] / target["nvda"] if target["nvda"] > 0 else 1.0
+    aapl_ratio = curr["aapl"] / target["aapl"] if target["aapl"] > 0 else 1.0
+    msft_ratio = curr["msft"] / target["msft"] if target["msft"] > 0 else 1.0
+
     invested_kospi_value_wan = hist_real_salary_wan * kospi_ratio
     invested_sp500_value_wan = hist_real_salary_wan * sp500_ratio
 
@@ -246,7 +253,11 @@ def convert_salary_and_assets(monthly_salary_wan: float = 300.0, target_year: in
 
         "sec_multiplier": round(sec_ratio, 2),
         "skhynix_multiplier": round(skhynix_ratio, 2),
-        "hyundai_multiplier": round(hyundai_ratio, 2)
+        "hyundai_multiplier": round(hyundai_ratio, 2),
+
+        "nvda_multiplier": round(nvda_ratio, 2),
+        "aapl_multiplier": round(aapl_ratio, 2),
+        "msft_multiplier": round(msft_ratio, 2)
     }
 
 
@@ -261,6 +272,11 @@ def simulate_custom_historical_portfolio(weights: Dict[str, float], initial_amou
     sec_mult = curr["sec"] / target["sec"]
     skhynix_mult = curr["skhynix"] / target["skhynix"]
     hyundai_mult = curr["hyundai"] / target["hyundai"]
+
+    nvda_mult = curr["nvda"] / target["nvda"] if target["nvda"] > 0 else 1.0
+    aapl_mult = curr["aapl"] / target["aapl"] if target["aapl"] > 0 else 1.0
+    msft_mult = curr["msft"] / target["msft"] if target["msft"] > 0 else 1.0
+
     bond_mult = (1 + 0.038) ** (2026 - start_year)
     gold_mult = (1 + 0.045) ** (2026 - start_year)
     cash_mult = (1 + 0.025) ** (2026 - start_year)
@@ -268,6 +284,9 @@ def simulate_custom_historical_portfolio(weights: Dict[str, float], initial_amou
     asset_mults = {
         "SP500": sp500_mult,
         "TECH10": tech10_mult,
+        "NVDA": nvda_mult,
+        "AAPL": aapl_mult,
+        "MSFT": msft_mult,
         "KOSPI200": kospi_mult,
         "SEC": sec_mult,
         "SKHYNIX": skhynix_mult,

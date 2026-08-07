@@ -192,7 +192,7 @@ with tab1:
     st.markdown("---")
 
     # FEATURE: 1900~2026 5-Year Interval Purchasing Power, USD, & Stock Market Converter
-    st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 대표 종목 5년 단위 정밀 비교")
+    st.markdown("### 🕰️ 1900년~2026년 역사적 타임머신: 월급, 달러 환율 및 미/한 주요 종목 5년 단위 정밀 비교")
     st.markdown(f"현재 **월급 {monthly_salary_wan:,.0f}만 원**이 1900년대부터 5년 단위 시대별로 얼마의 구매력과 달러 및 증시/개별주 가치를 가졌는지 시각화합니다.")
 
     year_options = list(range(1900, 2025, 5))
@@ -218,21 +218,26 @@ with tab1:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # CHECKBOX SELECTION FOR TAB 1 TIME MACHINE COMPARISON
-    st.markdown(f"##### ☑️ {target_year}년 vs 2026년 타임머신 비교 대상 지표 & 주요 개별 종목 선택 (체크리스트)")
+    # CHECKBOX SELECTION FOR TAB 1 TIME MACHINE COMPARISON (INCLUDING US MEGA CAPS)
+    st.markdown(f"##### ☑️ {target_year}년 vs 2026년 타임머신 비교 대상 지표 & 미/한 주요 대표 개별 종목 선택")
     
     col_t1_chk1, col_t1_chk2, col_t1_chk3 = st.columns(3)
     
     with col_t1_chk1:
         chk_cpi = st.checkbox("소비자물가지수 (CPI)", value=True, key="tm_chk_cpi")
         chk_usdkrw = st.checkbox("원/달러 환율 (KRW/USD)", value=True, key="tm_chk_usdkrw")
-    with col_t1_chk2:
         chk_kospi = st.checkbox("KOSPI 지수", value=True, key="tm_chk_kospi")
         chk_sp500 = st.checkbox("S&P 500 지수", value=True, key="tm_chk_sp500")
-    with col_t1_chk3:
+    with col_t1_chk2:
+        st.markdown("**🇰🇷 한국 주요 종목**")
         chk_sec = st.checkbox("삼성전자 (005930)", value=True, key="tm_chk_sec")
-        chk_skhynix = st.checkbox("SK하이닉스 (000660)", value=False, key="tm_chk_skhynix")
+        chk_skhynix = st.checkbox("SK하이닉스 (000660)", value=True, key="tm_chk_skhynix")
         chk_hyundai = st.checkbox("현대차 (005380)", value=False, key="tm_chk_hyundai")
+    with col_t1_chk3:
+        st.markdown("**🇺🇸 미국 유사 주요 종목**")
+        chk_nvda = st.checkbox("🟢 엔비디아 (NVDA - AI/반도체)", value=True, key="tm_chk_nvda")
+        chk_aapl = st.checkbox("🍎 애플 (AAPL - 스마트폰/IT)", value=True, key="tm_chk_aapl")
+        chk_msft = st.checkbox("💻 마이크로소프트 (MSFT - AI/소프트웨어)", value=False, key="tm_chk_msft")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -250,13 +255,14 @@ with tab1:
         selected_y_hist.append(1.0)
         selected_y_curr.append(conv["usdkrw_multiplier"])
     if chk_kospi:
-        selected_tm_categories.append("KOSPI 지수")
+        selected_tm_categories.append("KOSPI")
         selected_y_hist.append(1.0)
         selected_y_curr.append(conv["kospi_multiplier"])
     if chk_sp500:
-        selected_tm_categories.append("S&P 500 지수")
+        selected_tm_categories.append("S&P 500")
         selected_y_hist.append(1.0)
         selected_y_curr.append(conv["sp500_multiplier"])
+
     if chk_sec:
         selected_tm_categories.append("삼성전자")
         selected_y_hist.append(1.0)
@@ -270,10 +276,23 @@ with tab1:
         selected_y_hist.append(1.0)
         selected_y_curr.append(conv["hyundai_multiplier"])
 
+    if chk_nvda:
+        selected_tm_categories.append("엔비디아(NVDA)")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["nvda_multiplier"])
+    if chk_aapl:
+        selected_tm_categories.append("애플(AAPL)")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["aapl_multiplier"])
+    if chk_msft:
+        selected_tm_categories.append("MSFT")
+        selected_y_hist.append(1.0)
+        selected_y_curr.append(conv["msft_multiplier"])
+
     col_stock_chart, col_stock_info = st.columns([1.2, 1])
 
     with col_stock_chart:
-        st.markdown(f"##### 📈 {target_year}년(=1.0배) 대비 2026년 누적 성장 배수 비교")
+        st.markdown(f"##### 📈 {target_year}년(=1.0배) 대비 2026년 미/한 주요 종목 누적 성장 배수")
         if selected_tm_categories:
             fig_stock = go.Figure()
             fig_stock.add_trace(go.Bar(
@@ -298,7 +317,7 @@ with tab1:
                 template="plotly_dark",
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
-                height=380,
+                height=400,
                 margin=dict(l=20, r=20, t=30, b=20),
                 yaxis_title="누적 상승 배수 (배)",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
@@ -310,21 +329,22 @@ with tab1:
     with col_stock_info:
         hist_sal_wan = conv['hist_real_salary_wan']
         st.info(f"""
-        💡 **{target_year}년 누적 성과 요약 ({target_year}년 = 1.0배 기준)**:
+        💡 **미국 대표주 vs 한국 대표주 성과 비교 요약 ({target_year}년 = 1.0배 기준)**:
 
-        - **S&P 500 지수**: {target_year}년 대비 **`{conv['sp500_multiplier']}배`** 상승 (+{(conv['sp500_multiplier']-1)*100:,.0f}%)
-        - **KOSPI 지수**: {target_year}년 대비 **`{conv['kospi_multiplier']}배`** 상승 (+{(conv['kospi_multiplier']-1)*100:,.0f}%)
-        - **삼성전자 (005930)**: {target_year}년 대비 **`{conv['sec_multiplier']}배`** 상승
-        - **SK하이닉스 (000660)**: {target_year}년 대비 **`{conv['skhynix_multiplier']}배`** 상승
-        - **현대차 (005380)**: {target_year}년 대비 **`{conv['hyundai_multiplier']}배`** 상승
-        - **CPI 소비자물가**: {target_year}년 대비 **`{conv['cpi_multiplier']}배`** 상승
+        - **🟢 엔비디아 (NVDA)**: {target_year}년 대비 **`{conv['nvda_multiplier']}배`** 상승 (SK하이닉스 대응 AI/반도체)
+        - **🍎 애플 (AAPL)**: {target_year}년 대비 **`{conv['aapl_multiplier']}배`** 상승 (삼성전자 대응 빅테크)
+        - **💻 마이크로소프트 (MSFT)**: {target_year}년 대비 **`{conv['msft_multiplier']}배`** 상승
+        - **🔷 삼성전자**: {target_year}년 대비 **`{conv['sec_multiplier']}배`** 상승
+        - **🔴 SK하이닉스**: {target_year}년 대비 **`{conv['skhynix_multiplier']}배`** 상승
+        - **🇺🇸 S&P 500**: {target_year}년 대비 **`{conv['sp500_multiplier']}배`** 상승
 
         ---
 
-        💰 **{target_year}년 실질 월급({hist_sal_wan:,.1f}만 원) 몰빵 투자 결과**:
-        - **S&P 500 투자 시**: 현재 **`{hist_sal_wan * conv['sp500_multiplier']:,.1f}만 원`**
-        - **KOSPI 투자 시**: 현재 **`{hist_sal_wan * conv['kospi_multiplier']:,.1f}만 원`**
-        - **삼성전자 투자 시**: 현재 **`{hist_sal_wan * conv['sec_multiplier']:,.1f}만 원`**
+        💰 **{target_year}년 실질 월급({hist_sal_wan:,.1f}만 원) 주요 주식 몰빵 시 현재 자산**:
+        - **엔비디아 (NVDA)**: 현재 **`{hist_sal_wan * conv['nvda_multiplier']:,.1f}만 원`**
+        - **애플 (AAPL)**: 현재 **`{hist_sal_wan * conv['aapl_multiplier']:,.1f}만 원`**
+        - **삼성전자 (005930)**: 현재 **`{hist_sal_wan * conv['sec_multiplier']:,.1f}만 원`**
+        - **S&P 500 지수**: 현재 **`{hist_sal_wan * conv['sp500_multiplier']:,.1f}만 원`**
         """)
 
     st.markdown("---")
@@ -447,7 +467,7 @@ with tab2:
     st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
 
 # ==========================================
-# TAB 3: CUSTOM SANDBOX SIMULATOR WITH CHECKBOXES
+# TAB 3: CUSTOM SANDBOX SIMULATOR WITH US MEGA CAPS
 # ==========================================
 with tab3:
     st.subheader("3. 🛠️ 나만의 자산배분 샌드박스 & 1900년~역사적 타임머신 시뮬레이터")
@@ -456,6 +476,9 @@ with tab3:
     ASSET_OPTIONS = {
         "SP500": "🇺🇸 TIGER 미국S&P500",
         "TECH10": "💻 TIGER 미국테크TOP10",
+        "NVDA": "🟢 엔비디아 (NVDA - AI/반도체)",
+        "AAPL": "🍎 애플 (AAPL - 빅테크)",
+        "MSFT": "💻 마이크로소프트 (MSFT)",
         "KOSPI200": "🇰🇷 KODEX 200 (코스피 지수)",
         "SEC": "🔷 삼성전자 (005930)",
         "SKHYNIX": "🔴 SK하이닉스 (000660)",
@@ -465,24 +488,24 @@ with tab3:
         "CASH": "💵 시중은행 예적금/CASH"
     }
 
-    st.markdown("##### ☑️ 1. 포트폴리오에 포함할 자산 선택 (체크리스트)")
+    st.markdown("##### ☑️ 1. 포트폴리오에 포함할 자산 선택 (미국 빅테크 & 한국 대표주 체크리스트)")
     
     selected_asset_keys = []
     col_chk1, col_chk2, col_chk3 = st.columns(3)
     
-    default_checked = ["SP500", "TECH10", "KOSPI200", "SEC", "BOND10Y", "CASH"]
+    default_checked = ["SP500", "TECH10", "NVDA", "KOSPI200", "SEC", "BOND10Y", "CASH"]
 
     keys_list = list(ASSET_OPTIONS.keys())
     with col_chk1:
-        for k in keys_list[:3]:
+        for k in keys_list[:4]:
             if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
                 selected_asset_keys.append(k)
     with col_chk2:
-        for k in keys_list[3:6]:
+        for k in keys_list[4:8]:
             if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
                 selected_asset_keys.append(k)
     with col_chk3:
-        for k in keys_list[6:]:
+        for k in keys_list[8:]:
             if st.checkbox(ASSET_OPTIONS[k], value=(k in default_checked), key=f"chk_{k}"):
                 selected_asset_keys.append(k)
 
@@ -684,7 +707,7 @@ with tab4:
     st.markdown("""
     ### 🎯 프로젝트 개요
     - **과목명**: 서울대학교 데이터사이언스대학원 <웹 개발 및 시각화>
-    - **프로젝트명**: RealWage(실질임금) 닥터 - 실질소득 방어 포트폴리오
+    - **프로젝트명**: RealWage(실질소득) 닥터 - 실질소득 방어 포트폴리오
     - **한 문장 핵심 질문**: 
       > *"내 연봉 인상률은 최신 물가상승률을 이기고 있을까, 부족하다면 어떤 자산 포트폴리오로 채워야 할까?"*
 
@@ -697,6 +720,7 @@ with tab4:
     | **원/달러 환율 (USD/KRW)** | 한국은행 (ECOS), Yahoo Finance | 1900~2026년 역사적 원/달러 Exchange Rate | [한국은행 ECOS 731Y001](https://ecos.bok.or.kr) / `FinanceDataReader` |
     | **미국 소비자물가지수 (US CPI)** | 미국 노동통계국 (BLS), FRED | 1900~2026년 미국 달러 실질 구매력 지수 | [FRED US CPI](https://fred.stlouisfed.org) |
     | **주식 시장 지수 & 대표 개별주** | 한국거래소 (KRX), S&P Dow Jones Indices | KOSPI, S&P500, 삼성전자, SK하이닉스, 현대차 백테스팅 | [한국거래소 정보데이터시스템](https://data.krx.co.kr) / `FinanceDataReader` |
+    | **미국 주요 대표주 (Mega Caps)** | NASDAQ, NYSE | 엔비디아(NVDA), 애플(AAPL), 마이크로소프트(MSFT) 비교 | `FinanceDataReader` / Yahoo Finance |
     | **ETF & 예적금 수익률** | 한국거래소, 금융감독원 | 자산 배분 포트폴리오 백테스트 | [금융상품통합비교공시](https://finlife.fss.or.kr) / `FinanceDataReader` |
 
     ---
