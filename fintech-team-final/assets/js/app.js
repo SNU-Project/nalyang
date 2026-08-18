@@ -1,0 +1,2612 @@
+/* ============================================================
+   화면 조립 — 데이터 로드, 입력 바인딩, 렌더링
+   ============================================================ */
+(function () {
+  "use strict";
+
+  // 브라우저는 새로고침 시 직전 스크롤 위치를 자기가 알아서 복원하려
+  // 한다("auto"). 이 사이트는 새로고침하면 항상 맨 위(요약 화면)에서
+  // 시작해야 하는데, 이 복원이 우리 JS의 scrollHomeToTop보다 늦게(또는
+  // 겹쳐서) 적용되면 둘이 경합해서 애매한 위치에 멈춘다. 가장 먼저
+  // "manual"로 꺼서 스크롤 위치는 전부 우리 코드가 정하게 한다.
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  const { barChart, hBarChart, lineChart } = window.Charts;
+  const E = window.Engine;
+
+  // 품목명이 데이터에서 오기 때문에 조사를 고정할 수 없다.
+  // 마지막 글자의 받침 유무로 골라 준다. ("식료품…음료이" 같은 문장 방지)
+  function josa(word, withBatchim, withoutBatchim) {
+    const last = (word || "").trim().slice(-1);
+    const code = last.charCodeAt(0);
+    if (Number.isNaN(code) || code < 0xac00 || code > 0xd7a3) return withoutBatchim;
+    return (code - 0xac00) % 28 ? withBatchim : withoutBatchim;
+  }
+
+  const man = (n) => Math.round(n).toLocaleString("ko-KR");
+  const pct = (n, d = 1) => `${(n * 100).toFixed(d)}%`;
+  const signPct = (n, d = 1) => `${n >= 0 ? "+" : ""}${(n * 100).toFixed(d)}%`;
+
+  const ASSET_COLOR = {
+    cash: "var(--series-1)", bond10y: "var(--series-3)", kodex200: "var(--series-2)",
+    sp500: "var(--series-4)", gold: "var(--series-5)", bitcoin: "var(--series-6)",
+    samsung: "#0059b3", skhynix: "#e60000", nvda: "#76b900", tsla: "#cc0000",
+    aapl: "#999999", qqq: "#00a8cc", schd: "#d4af37", ethereum: "#627eea",
+    kakao: "#fee500", naver: "#03cf5d", hyundai: "#002c6c", msft: "#00a4ef",
+    amzn: "#ff9900", googl: "#ea4335", xrp: "#00aae4", solana: "#14f195",
+  };
+  const colorOf = (id) => ASSET_COLOR[id] || "var(--text-muted)";
+
+  const PERSONA_DATA = window.Personas;
+  const PERSONAS = PERSONA_DATA.profiles;
+  const DEFAULT_PERSONA = "solo";
+
+  // 12개 COICOP 실카테고리(물가 계산용, 손대지 않음)를 사람이 보기 편한
+  // 5개 그룹으로 묶어서 입력 UI에만 쓴다. id는 g- 접두사로 실카테고리
+  // id와 절대 안 겹치게 한다. 12개 전부 정확히 한 그룹에만 속한다.
+  const SPEND_GROUPS = [
+    { id: "g-food", name: "식비", hint: "장보기, 외식, 배달, 카페",
+      examples: "쌀·채소·고기·과일, 우유·커피, 식당 밥값, 배달비, 술집 제외",
+      members: ["food", "dining"] },
+    { id: "g-home", name: "주거·생활", hint: "월세, 관리비, 공과금, 생활용품",
+      examples: "월세·전세이자, 관리비, 전기·가스·수도요금, 세제·휴지, 가구·가전",
+      members: ["housing", "household"] },
+    { id: "g-move", name: "교통·통신", hint: "대중교통, 기름값, 휴대폰·인터넷",
+      examples: "버스·지하철·택시비, 기름값(유가), 자동차 구입·수리·보험, 휴대폰 요금, 인터넷",
+      members: ["transport", "comm"] },
+    { id: "g-play", name: "여가·문화", hint: "여행, 취미, 옷, 교육",
+      examples: "여행·숙박, 영화·공연, 넷플릭스 등 구독료, 옷·신발, 학원비·등록금",
+      members: ["leisure", "education", "clothing"] },
+    { id: "g-etc", name: "건강·기타", hint: "병원비, 술·담배, 보험 등",
+      examples: "병원 진료비·약값, 건강보조식품, 술·담배, 미용실, 보험료", members: ["health", "alcohol", "misc"] },
+  ];
+  const SPEND_GROUP_COLOR = {
+    "g-food": "var(--series-1)", "g-home": "var(--series-2)", "g-move": "var(--series-3)",
+    "g-play": "var(--series-4)", "g-etc": "var(--series-5)",
+  };
+
+  const spendingTotal = (spending) =>
+    Object.values(spending).reduce((sum, value) => sum + (Number(value) || 0), 0);
+
+  // 통계 원본(personas.js)은 0.1만 원 단위까지 나오지만, 돈 관련 숫자는
+  // 화면 어디서도 소수점을 보이지 않기로 했다 — 상태에 들어오는 순간부터
+  // 정수로 반올림해 이후 어떤 계산·표시도 다시 소수를 만들지 않게 한다.
+  const roundSpending = (spending) =>
+    Object.fromEntries(Object.entries(spending).map(([key, value]) => [key, Math.round(value)]));
+
+  // 총액은 체감하기 쉬운 입력이고, 개인 물가는 지출 비중으로 계산된다.
+  // 그래서 총액을 바꿀 때는 통계에서 온 비중을 유지한 채 항목들을 같이
+  // 조정한다. keys를 생략하면(전체 12개) "월 생활비" 총액 편집에 쓰이고,
+  // 일부만 넘기면(그룹 멤버 2~3개) 그룹 총액 편집에 쓰인다 — 로직은
+  // 하나인데 대상 범위만 다르다.
+  function scaleSpending(spending, nextTotal, keys = Object.keys(spending)) {
+    const subset = Object.fromEntries(keys.map((k) => [k, spending[k] || 0]));
+    const current = spendingTotal(subset);
+    const zeroed = Object.fromEntries(keys.map((key) => [key, 0]));
+    if (current <= 0 || nextTotal <= 0) {
+      return { ...spending, ...zeroed };
+    }
+    const scale = nextTotal / current;
+    const scaled = Object.fromEntries(Object.entries(subset).map(([key, value]) =>
+      [key, Math.round(value * scale)]));
+    // 항목별 반올림 뒤 생기는 오차(만 원 단위)는 대상 범위 안에서 가장 큰
+    // 항목에 합쳐 총액과 화면 합계가 정확히 같게 만든다.
+    const largest = Object.keys(scaled).sort((a, b) => scaled[b] - scaled[a])[0];
+    const roundingGap = Math.round(nextTotal - spendingTotal(scaled));
+    if (largest && roundingGap) {
+      scaled[largest] = Math.max(0, scaled[largest] + roundingGap);
+    }
+    return { ...spending, ...scaled };
+  }
+
+  const state = {
+    market: null, cpi: null, meta: null,
+    goalRisk: "balanced",
+    // 사용자가 비중을 직접 맞추면 여기 들어간다. null이면 선택한 성향 그대로.
+    customWeights: null,
+    inflation: 2.8, inflationLive: false,
+    picks: new Set(["kodex200", "sp500", "gold"]),
+    startMonth: null,
+    spending: roundSpending(PERSONAS[DEFAULT_PERSONA].spending),
+    persona: DEFAULT_PERSONA,
+    personalRate: null,
+  };
+
+  // 카드뉴스 덱의 공개 인터페이스. setupCardDeck()이 채워 넣는다.
+  // setupHomeFlow()/setupNextSteps()가 실제로 이 메서드를 "호출"하는
+  // 시점은 항상 boot() 전체가 끝난 뒤(사용자 상호작용 시점)라, 이
+  // 선언이 setupCardDeck()보다 먼저 나올 필요는 없지만, boot()에서
+  // setupCardDeck()을 setupHomeFlow()보다 먼저 호출해 반드시 채워
+  // 넣은 뒤에 쓰도록 순서를 지킨다(재방문자는 setupHomeFlow() 안에서
+  // 곧바로 CardDeck.open()을 부르기 때문).
+  const CardDeck = {};
+
+  /* 지금 적용 중인 배분. 사용자가 슬라이더로 맞췄으면 그것을, 아니면
+     선택한 성향의 프리셋을 쓴다. 진단·목표 탭이 같은 값을 봐야 해서
+     한 곳에서만 결정한다. */
+  function activePlan() {
+    if (state.customWeights) {
+      const custom = E.customPlan(state.market, state.customWeights);
+      if (custom) return custom;
+    }
+    return E.planOf(state.market, state.goalRisk);
+  }
+
+  /* ══════════════ 부팅 ══════════════ */
+  async function boot() {
+    initTheme();
+    try {
+      const [market, cpi, meta] = await Promise.all([
+        fetch("data/market.json").then((r) => r.json()),
+        fetch("data/cpi.json").then((r) => r.json()),
+        fetch("data/meta.json").then((r) => r.json()),
+      ]);
+      state.market = market;
+      state.cpi = cpi;
+      state.meta = meta;
+    } catch (err) {
+      document.querySelector("main").insertAdjacentHTML("afterbegin",
+        `<div class="load-error">데이터를 불러오지 못했습니다 (${err.message}).
+         새로고침해도 같으면 <code>data/market.json</code>이 배포됐는지 확인해 주세요.</div>`);
+      return;
+    }
+
+    // 스냅샷의 물가상승률을 기본값으로 먼저 세팅 (실시간이 오면 덮어씀)
+    state.inflation = state.cpi.latest.yoy;
+
+    setupNumberInputGuards();
+    setupTabs();
+    setupMineTab();
+    setupGapTab();
+    setupGoalTab();
+    setupTimeTab();
+    // setupHomeFlow()가 재방문자면 그 안에서 곧바로 renderSummary() →
+    // CardDeck.open()을 부르므로, 덱이 먼저 준비돼 있어야 한다.
+    setupCardDeck();
+    setupHomeFlow();
+    setupReportEditing();
+    $("#mixReset").addEventListener("click", () => {
+      state.customWeights = null;
+      renderAll();
+    });
+    setupNextSteps();
+    setupPdfDownload();
+    setupScrollReveal();
+    setupScrollTopButton();
+    renderBasis();
+    renderAll();
+
+    // 실시간은 화면이 다 그려진 뒤에 붙인다 (실패해도 화면은 이미 완성)
+    hydrateLive();
+  }
+
+  function setupTabs() {
+    const tabs = $$(".sidebar .tab");
+    if (!tabs.length) return;
+
+    const tabBySection = new Map(tabs.map((t) => [t.getAttribute("href").slice(1), t]));
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", (e) => {
+        const id = tab.getAttribute("href").slice(1);
+        const target = document.getElementById(id);
+        if (!target) return;
+        e.preventDefault();
+
+        if (target.hidden) {
+          target.hidden = false;
+        }
+
+        if (id.startsWith("card-") && typeof window.goToDeckCard === "function") {
+          const cardIndex = parseInt(id.replace("card-", ""), 10) - 1;
+          if (!isNaN(cardIndex)) {
+            window.goToDeckCard(cardIndex);
+          }
+        }
+
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    const targetElements = Array.from(tabBySection.keys())
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        tabs.forEach((t) => t.removeAttribute("aria-current"));
+        const matchingTab = tabBySection.get(entry.target.id);
+        if (matchingTab) matchingTab.setAttribute("aria-current", "true");
+      });
+    }, { rootMargin: "-30% 0px -60% 0px", threshold: 0 });
+
+    targetElements.forEach((el) => observer.observe(el));
+  }
+
+  /* ══════════════ 실시간 ══════════════ */
+  async function hydrateLive() {
+    const res = await window.Live.fetchAll();
+    renderTicker(res);
+
+    $("#inflSource").classList.remove("skeleton-bar");
+    if (res.inflation.ok) {
+      const d = res.inflation.data;
+      state.inflation = d.value;
+      state.inflationLive = true;
+      $("#inflSource").innerHTML =
+        `<span class="live-dot" style="display:inline-block;vertical-align:middle"></span>
+         실시간 · OECD 기준 ${d.month} 한국 소비자물가 <b>${d.value.toFixed(1)}%</b>를 기본값으로 넣었습니다.`;
+      renderAll();
+    } else {
+      $("#inflSource").innerHTML =
+        `<span class="live-dot stale" style="display:inline-block;vertical-align:middle"></span>
+         저장된 스냅샷 · ${state.cpi.latest.month} 기준 ${state.cpi.latest.yoy.toFixed(1)}%
+         (실시간 조회 실패)`;
+    }
+
+    // 비트코인 실시간 시세는 전체 요약바가 아니라, 실제로 관련 있는
+    // 자산 타임머신 탭 안에서만 보여준다 — 첫인상에서 주제가 흩어지지 않게.
+    // hidden으로 통째로 숨겼다 나타내면 그 자리 높이가 0→실제값으로
+    // 바뀌면서 아래 내용이 밀린다. 스켈레톤을 기본으로 깔아 자리를
+    // 미리 잡아 두고, 값이 오면 내용만 바꾼다.
+    if (res.btc.ok) {
+      const d = res.btc.data;
+      const dir = d.delta == null ? "" :
+        `<span class="delta ${d.delta >= 0 ? "up" : "down"}">${d.delta >= 0 ? "▲" : "▼"}${Math.abs(d.delta).toFixed(2)}%</span>`;
+      $("#btcLiveNote").classList.remove("skeleton-bar");
+      $("#btcLiveNote").innerHTML =
+        `<span class="live-dot" style="display:inline-block;vertical-align:middle"></span>
+         실시간 비트코인 시세 <b>${man(d.value / 10000)}만원</b> ${dir} (24시간)`;
+    } else {
+      // 조회 자체가 실패했을 땐 보여줄 값이 없으니 자리표시자를 접는다.
+      $("#btcLiveNote").hidden = true;
+    }
+  }
+
+  function renderTicker(res) {
+    const items = [];
+
+    if (res.inflation.ok) {
+      const d = res.inflation.data;
+      const dir = d.delta == null ? "" :
+        `<span class="delta ${d.delta >= 0 ? "up" : "down"}">${d.delta >= 0 ? "▲" : "▼"}${Math.abs(d.delta).toFixed(2)}%p</span>`;
+      items.push(`<span class="tick"><span class="live-dot"></span><span class="lbl">소비자물가</span>
+        <b>${d.value.toFixed(1)}%</b>${dir}<span class="lbl">${d.month}</span></span>`);
+    } else {
+      items.push(`<span class="tick"><span class="live-dot stale"></span><span class="lbl">소비자물가</span>
+        <b>${state.cpi.latest.yoy.toFixed(1)}%</b><span class="lbl">${state.cpi.latest.month} 스냅샷</span></span>`);
+    }
+
+    if (res.fx.ok) {
+      const d = res.fx.data;
+      items.push(`<span class="tick"><span class="live-dot"></span><span class="lbl">원/달러</span>
+        <b>${man(d.value)}원</b><span class="lbl">${d.date}</span></span>`);
+    }
+
+    const snap = new Date(state.market.source_fetched_at);
+    items.push(`<span class="tick"><span class="live-dot stale"></span><span class="lbl">시세 스냅샷</span>
+      <b>${snap.getFullYear()}.${String(snap.getMonth() + 1).padStart(2, "0")}.${String(snap.getDate()).padStart(2, "0")}</b>
+      <span class="lbl">주 1회 갱신</span></span>`);
+
+    $("#ticker").innerHTML = items.join("");
+  }
+
+  /* ══════════════ 홈 · 온보딩 → 로딩 → 요약 ══════════════
+     Q1~Q5을 순서대로 물어보고, 답을 각 섹션의 실제 입력(persona 버튼·
+     월 생활비·연봉 필드·투자성향 세그먼트·목표 필드)에 그대로 반영한다.
+     설문 중에는 리포트 4개 섹션과 탭을 전부 숨겨 둔다 — 아직 안 끝난
+     설문 아래로 결과가 미리 보이면 안 된다. 설문을 마치면(또는
+     재방문자면) 한꺼번에 드러낸다. 한 번 마치면 localStorage에 저장해
+     재방문 시 다시 묻지 않는다. */
+  // 서비스명은 "연봉 성적표"로 바뀌었지만 키는 그대로 둔다 — 이미 저장된
+  // 기존 사용자의 값과의 연결이 끊기기만 할 뿐 바꿔서 얻는 게 없다.
+  const ONBOARD_KEY = "salarygap-profile";
+  const TOTAL_STEPS = 3;
+
+  // v8: 내 물가·실질임금 진단·결론은 이제 긴 스크롤이 아니라 카드뉴스
+  // 덱(#deck, setupCardDeck 참고) 하나로 합쳐졌다. 목표 자산/타임머신은
+  // 여전히 별도 화면이라 따로 다룬다 — 재입력 시엔 다시 접힌 상태로
+  // 되돌려야 이전에 펼쳤던 상태가 남아있지 않는다.
+  function setReportVisible(visible) {
+    $("#deck").hidden = !visible;
+    $("#ticker").hidden = !visible;
+    $("#basis").hidden = !visible;
+    if (!visible) {
+      $("#panel-goal").hidden = true;
+      $("#panel-time").hidden = true;
+    }
+  }
+
+  const personaDefaultTotal = (persona) =>
+    Math.round(spendingTotal((PERSONAS[persona] || PERSONAS[DEFAULT_PERSONA]).spending));
+
+  /* 설문값(월 생활비·세부 지출·연봉)은 리포트에서 읽기 전용이라 여기 없다
+     — 바꾸려면 "처음부터 다시 입력하기"로 설문을 다시 풀어야 한다. 목표
+     자산은 설문 문항이 아니라 리포트 안의 "직접 넣어보는" 계산기라 계속
+     편집 가능하고, 고친 값은 새로고침 후에도 남도록 저장까지 반영한다. */
+  const REPORT_FIELDS = {
+    goalAmount: "goalAmount",
+    goalCurrent: "goalCurrent",
+    goalYears: "goalYears",
+    goalMonths: "goalMonths",
+  };
+
+  function persistReportEdits() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(ONBOARD_KEY)); } catch { saved = null; }
+    if (!saved) return;   // 설문을 마치지 않은 상태면 건드리지 않는다
+    for (const [key, id] of Object.entries(REPORT_FIELDS)) {
+      const el = $(`#${id}`);
+      if (el) saved[key] = Math.max(0, +el.value || 0);
+    }
+    try { localStorage.setItem(ONBOARD_KEY, JSON.stringify(saved)); } catch { /* 저장 실패는 무시 */ }
+  }
+
+  function setupReportEditing() {
+    Object.values(REPORT_FIELDS).forEach((id) => {
+      const el = $(`#${id}`);
+      if (el) el.addEventListener("change", persistReportEdits);
+    });
+  }
+
+  function setInputAndFire(sel, value) {
+    if (value == null) return;
+    $(sel).value = value;
+    $(sel).dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  // 투자 성향은 이제 설문에서 안 묻는다 — 목표 자산 탭의 #riskCompare에서
+  // 직접 고른다(state.goalRisk 기본값 "balanced"가 그때까지의 fallback).
+  // goalAmount 등은 그 탭이 열릴 때까지 쓰이는 안전한 기본값일 뿐이다
+  // (applyOnboardProfile이 그대로 반영).
+  function freshDraft() {
+    return {
+      persona: DEFAULT_PERSONA,
+      monthlySpend: personaDefaultTotal(DEFAULT_PERSONA),
+      spending: roundSpending(PERSONAS[DEFAULT_PERSONA].spending),
+      curSalary: 3600, nextSalary: 3750,
+      goalAmount: 0, goalYears: 1, goalMonths: 0, goalCurrent: 0,
+    };
+  }
+
+  // 문항에서 받은 답을 실제 리포트 입력(내 물가·실질임금 진단·목표 자산)에
+  // 그대로 반영한다. persona부터 눌러야 월 생활비 스케일링이 그 지출
+  // 비중을 기준으로 계산된다.
+  function applyOnboardProfile(profile) {
+    applyPersona(profile.persona || DEFAULT_PERSONA);
+
+    // 설문에서 항목별로 실제 입력한 지출이 있으면 그대로 이어받는다 —
+    // persona 클릭이 방금 비례 재분배로 덮어썼을 수 있으니 그 다음에
+    // 덮어써야 사용자가 직접 조정한 값이 뭉개지지 않는다.
+    if (profile.spending) {
+      state.spending = profile.spending;
+      syncSpendingFields();
+    }
+
+    if (profile.monthlySpend != null) setInputAndFire("#monthlySpend", profile.monthlySpend);
+    setInputAndFire("#curSalary", profile.curSalary);
+    setInputAndFire("#nextSalary", profile.nextSalary);
+    setInputAndFire("#goalAmount", profile.goalAmount);
+    setInputAndFire("#goalYears", profile.goalYears);
+    setInputAndFire("#goalMonths", profile.goalMonths);
+    setInputAndFire("#goalCurrent", profile.goalCurrent);
+    renderAll();
+  }
+
+  // "연봉 성적표"에 쓸 100점 만점 점수 — "실질임금 진단"·"내 물가" 두
+  // 탭에서 이미 계산 중인 값만 모아서 E.salaryScore에 건네준다.
+  // 목표 자산·투자 성향은 사용자가 주관적으로 정하는 값이라 일부러
+  // 뺐다 — "연봉과 물가만 객관적으로 비교한다"는 취지를 지키기 위해서다.
+  function computeScoreInputs() {
+    const official = state.cpi.latest.yoy;
+    const rate = state.personalRate;
+    const diffPp = rate == null ? null : rate - official;
+
+    const cur = Math.max(0, +$("#curSalary").value || 0);
+    const next = Math.max(0, +$("#nextSalary").value || 0);
+    const realRatePct = cur > 0
+      ? E.diagnose({ curSalary: cur, nextSalary: next, inflationPct: state.inflation }).realRatePct
+      : null;
+
+    return { realRatePct, diffPp };
+  }
+
+  // 등급 구간 — 링 안에 짧게 붙이고, 기준 자체는 "어떻게 계산했나요?"
+  // 펼침 영역에 공개한다(숨겨진 기준으로 평가받는 느낌을 주지 않기 위해).
+  // 알파벳 등급(S/A/B/C/D/F)은 상/중상/중/중하/하 5단계로 바꿨다.
+  const SCORE_GRADES = [
+    { min: 80, grade: "상", cls: "is-good" },
+    { min: 60, grade: "중상", cls: "is-good" },
+    { min: 40, grade: "중", cls: "is-warn" },
+    { min: 20, grade: "중하", cls: "is-bad" },
+    { min: 0,  grade: "하", cls: "is-bad" },
+  ];
+  function scoreBand(total) {
+    return SCORE_GRADES.find((g) => total >= g.min);
+  }
+
+  // 점수만 보면 좋은 건지 나쁜 건지 바로 와닿지 않는다는 피드백 — 새
+  // 기준을 따로 두지 않고, 이미 있는 등급의 cls(색상 그룹)를 그대로
+  // 재사용해 세 단계 톤으로만 묶는다.
+  const SCORE_TONE_BY_CLS = {
+    "is-good": "아직 괜찮아요 🙂",
+    "is-warn": "주의가 필요해요 ⚠️",
+    "is-bad": "위험해요 🚨",
+  };
+
+  // 점수·도넛·등급을 하나로, 세부 수치는 기본 접힌 "어떻게 계산했나요?"
+  // 안에만 둔다 — 같은 숫자가 화면에 3번(큰 텍스트/링/카드) 반복되던
+  // 걸 링 하나로 줄이고, 나머지는 궁금한 사람만 펼쳐보게 한다.
+  function renderScore() {
+    const data = E.salaryScore(computeScoreInputs());
+    const heroEl = $("#scoreHero");
+    const headline = $("#homeSummaryHeadline");
+    const previewEl = $("#scorePreviewConclusion");
+
+    const conclusionHeadline = buildConclusionHeadline();
+    previewEl.hidden = conclusionHeadline == null;
+    if (conclusionHeadline != null) previewEl.textContent = conclusionHeadline;
+
+    if (!data) {
+      heroEl.hidden = true;
+      headline.hidden = false;
+      headline.textContent = "정보를 더 입력하면 점수를 계산해드려요";
+      return;
+    }
+
+    headline.hidden = true;
+    const { total, items } = data;
+    const band = scoreBand(total);
+    const color = band.cls === "is-good" ? "var(--good)" : band.cls === "is-bad" ? "var(--critical)" : "var(--warning)";
+
+    heroEl.hidden = false;
+    $("#scoreNum").textContent = total;
+    $("#scoreRing").style.background = `conic-gradient(${color} ${total}%, var(--surface-sunk) 0)`;
+    $("#scoreGradeLine").textContent = band.grade;
+    $("#scoreGradeLine").className = `score-grade-line ${band.cls}`;
+    $("#scoreToneLine").textContent = SCORE_TONE_BY_CLS[band.cls];
+    $("#scoreToneLine").className = `score-tone-line ${band.cls}`;
+
+    $("#scoreDetailItems").innerHTML = items.map((it) =>
+      `<li><b>${it.label} ${it.score}점</b> · ${it.note}</li>`).join("");
+
+    // 점수 도입 전 쓰던 풀이 문단 — 접이식 안으로 옮겼으니 굳이 타이핑
+    // 연출 없이 바로 채운다(펼치기 전까지는 어차피 안 보인다).
+    $("#homeSummarySub").textContent = buildNarrative();
+  }
+
+  // 목표 기간을 "년"과 "개월" 두 필드로 나눠 받다 보니, 이 값을 쓰는
+  // renderGoal·buildNarrative·buildFinalConclusion 세 곳이 각자 따로
+  // 읽고 클램프하면 어긋나기 쉽다. 한 곳에서만 읽고 총 개월 수로
+  // 변환해 나머지는 이 결과만 쓰게 한다.
+  function readGoalDuration() {
+    const years = Math.max(0, Math.min(40, +$("#goalYears").value || 0));
+    const extraMonths = Math.max(0, Math.min(11, +$("#goalMonths").value || 0));
+    return { years, extraMonths, months: Math.max(1, years * 12 + extraMonths) };
+  }
+  const formatDuration = (totalMonths) => {
+    const y = Math.floor(totalMonths / 12), m = totalMonths % 12;
+    if (y <= 0) return `${m}개월`;
+    return m ? `${y}년 ${m}개월` : `${y}년`;
+  };
+
+  // 사주풀이처럼 숫자 하나만 던지지 않고, 물가·연봉·목표를 하나의
+  // 이야기로 엮어서 풀어준다. 각 문장은 실제 계산 결과(요약 화면에
+  // 도달했다는 건 renderAll이 이미 다 채워 놨다는 뜻)를 그대로 쓴다.
+  // 문장마다 줄을 바꿔서(\n) 반환한다 — 한 단락으로 흘려 쓰면 읽기
+  // 힘들어서, 한 문장 = 한 줄로 끊어 가독성을 높인다. CSS의
+  // white-space:pre-line이 이 줄바꿈을 그대로 살린다.
+  function buildNarrative() {
+    const official = state.cpi.latest.yoy;
+    const rate = state.personalRate;
+    if (rate == null) {
+      return "아직 지출 정보가 없어서 풀이를 시작할 수 없어요.\n리포트에서 월 생활비를 입력하면 여기서부터 다시 풀어드릴게요.";
+    }
+
+    const diff = rate - official;
+    const lines = [
+      Math.abs(diff) < 0.05
+        ? `당신의 체감 물가는 ${rate.toFixed(1)}%로, 공식 통계와 거의 같아요.`
+        : diff > 0
+          ? `당신의 체감 물가는 ${rate.toFixed(1)}%로, 공식 통계보다 ${diff.toFixed(1)}%p 높아요.`
+          : `당신의 체감 물가는 ${rate.toFixed(1)}%로, 공식 통계보다 ${Math.abs(diff).toFixed(1)}%p 낮아요.`,
+    ];
+
+    const cur = Math.max(0, +$("#curSalary").value || 0);
+    const next = Math.max(0, +$("#nextSalary").value || 0);
+    if (cur > 0) {
+      const d = E.diagnose({ curSalary: cur, nextSalary: next, inflationPct: state.inflation });
+      lines.push(d.beatsInflation
+        ? "다행히 내년 연봉은 물가를 이기고 있어서, 실질 소득이 조금씩 늘어나는 흐름이에요."
+        : `하지만 내년 연봉은 물가를 다 따라가지 못해서, 실질적으로는 연 ${man(d.gap)}만원만큼 뒷걸음질 치고 있어요.`);
+    }
+
+    lines.push("아래에서 하나씩 풀어드릴게요.");
+    return lines.join("\n");
+  }
+
+  // 문장이 한 글자씩 나타나는 연출 — 결과를 "읽어주는" 느낌을 준다.
+  // 요약 화면 문단과 마지막 결론 문단, 두 곳에서 동시에 쓰일 수 있어
+  // 타이머를 변수 하나로 공유하면 한쪽이 다른 쪽을 끊어버릴 수 있다.
+  // WeakMap으로 대상 엘리먼트마다 자기 타이머를 따로 가지게 한다.
+  const typewriterTimers = new WeakMap();
+  function typewriter(el, text, speed = 10) {
+    const prev = typewriterTimers.get(el);
+    if (prev) {
+      clearInterval(prev.interval);
+      clearTimeout(prev.watchdog);
+      el.removeEventListener("click", prev.skip);
+    }
+    el.classList.remove("typing-cursor");
+    el.textContent = "";
+    if (!text) { typewriterTimers.delete(el); return; }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.textContent = text;
+      typewriterTimers.delete(el);
+      return;
+    }
+    el.classList.add("typing-cursor");
+    const start = Date.now();
+    let interval, watchdog;
+    const finish = () => {
+      clearInterval(interval);
+      clearTimeout(watchdog);
+      el.textContent = text;
+      el.classList.remove("typing-cursor");
+      el.removeEventListener("click", finish);
+      typewriterTimers.delete(el);
+    };
+    // 매 tick마다 1글자씩 더하는 대신 "시작 시각 대비 몇 글자째여야 하는가"를
+    // 계산한다. 탭이 백그라운드로 갔다 온 직후처럼 브라우저가 setInterval을
+    // 오래 지연시켰다 몰아서 재개하는 상황에서도, 다음 tick이 흐른 시간만큼
+    // 알아서 따라잡아 자연스럽게 이어진다 (카운트업 방식은 이런 지연을
+    // 그대로 누적시켜 끝에 안 닿고 멈춘 것처럼 보일 수 있었다).
+    interval = setInterval(() => {
+      const i = Math.floor((Date.now() - start) / speed);
+      if (i >= text.length) { finish(); return; }
+      el.textContent = text.slice(0, i);
+    }, speed);
+    // 위 tick 자체가 어떤 이유로든 더 이상 안 불리는 극단적인 경우를 대비한
+    // 최후의 안전장치 — 예상 완료 시각이 지나면 무조건 전체 문장을 채우고
+    // 커서를 지운다. 커서가 영원히 깜빡이며 멈춰 있는 상태는 없어야 한다.
+    watchdog = setTimeout(finish, text.length * speed + 2000);
+    // 다 나오기 전에 클릭하면 바로 전체 문장을 보여준다 — 타이핑이 오래
+    // 걸리면 로딩이 멈춘 것처럼 보인다는 피드백이 있어 건너뛸 방법을 준다.
+    el.addEventListener("click", finish);
+    typewriterTimers.set(el, { interval, watchdog, skip: finish });
+  }
+
+  // 결론의 핵심 한 문장 — 점수 카드 아래 미리보기와 맨 끝 결론 카드
+  // 첫 줄이 같은 문장을 반복해서 계산하다 어긋나지 않도록 한 곳으로 모았다.
+  function buildConclusionHeadline() {
+    const rate = state.personalRate;
+    if (rate == null) return null;
+    return `체감 물가 ${rate.toFixed(1)}%를 방어하려면 연봉을 그만큼 올려받거나, 그만큼 수익을 내야 해요.`;
+  }
+
+  // 카드3("얼마나 비싸게 살고 있나")의 "범인" 랭킹 1위를 그대로 다시
+  // 계산한다 — renderMine()의 지역 변수(cause)를 그대로 재사용할 수는
+  // 없으므로, 같은 E.personalInflation/E.aggregateByGroup 호출을
+  // 그대로 반복해 같은 값을 얻는다(카드3과 결론 카드가 다른 1위를
+  // 말하면 안 되니까).
+  function topSpendingCause() {
+    const cats = state.cpi.categories || [];
+    if (!cats.length) return null;
+    const result = E.personalInflation(state.spending, cats);
+    if (!result) return null;
+    const ranked = E.aggregateByGroup(result.contributions, SPEND_GROUPS)
+      .sort((a, b) => b.contribution - a.contribution)
+      .filter((g) => g.amount > 0);
+    return ranked[0] || null;
+  }
+
+  // 리포트 맨 끝의 결론 — 4개 섹션 결과를 한데 모아 정리한다.
+  // 투자 권유로 읽히면 안 되므로 단정 대신 "~해볼 만해요" 같은 선택지
+  // 톤을 쓰고, 마지막 줄에서 참고자료라는 점을 다시 한 번 짚는다.
+  //
+  // 첫 줄은 연봉 입력이 있으면(cur > 0) 카드4("내 연봉 vs 물가")의 물가
+  // 유지선 계산(E.diagnose)을 그대로 재사용해 "방어하려면 얼마"/"이미
+  // 넘었다"처럼 실제 금액이 박힌 문장으로 바꾼다. 새 계산 로직이 아니라
+  // 카드4가 쓰는 것과 같은 값이라, 두 카드의 숫자가 어긋나지 않는다.
+  //
+  // 물가를 이기는 경우(beatsInflation)는 "괜찮다"에서 끝내지 않고, 그
+  // 여유분(카드4의 "연간 여유"와 같은 값)을 목표 자산에 보태보라는
+  // 제안과, 카드3의 1위 항목은 계속 지켜보라는 안내를 이어 붙인다.
+  function buildFinalConclusion() {
+    const headline = buildConclusionHeadline();
+    if (headline == null) {
+      return "아직 결과를 계산할 수 없어요.\n리포트에서 값을 입력하면 여기서 정리해 드릴게요.";
+    }
+
+    const cur = Math.max(0, +$("#curSalary").value || 0);
+    const next = Math.max(0, +$("#nextSalary").value || 0);
+
+    // 문장 두 개를 한 줄에 이어붙이면(예: "…넘었어요. 지금 페이스라면…")
+    // 화면 폭에 따라 줄바꿈이 "유독 많이 / 오른"처럼 의미 단위 중간에서
+    // 끊길 수 있다 — 문장 하나당 줄 하나(lines.push 하나)로 쪼개서,
+    // white-space:pre-line이 자동 줄바꿈보다 먼저 문장 경계에서 끊게 한다.
+    const lines = [];
+    if (cur > 0) {
+      const d = E.diagnose({ curSalary: cur, nextSalary: next, inflationPct: state.inflation });
+      if (d.beatsInflation) {
+        lines.push(`내년 예상 연봉(${man(next)}만원)은 이미 물가 유지선(${man(d.requiredSalary)}만원)을 넘었어요.`);
+        lines.push("지금 페이스라면 괜찮아요 — 실질 소득이 지켜지고 있어요.");
+        const cause = topSpendingCause();
+        const surplus = man(-d.gap);
+        lines.push(`여유분(연 ${surplus}만원)을 목표 자산에 보태보는 건 어때요?`);
+        if (cause) lines.push(`다만 ${cause.name}처럼 유독 많이 오른 항목은 계속 지켜보는 게 좋아요.`);
+      } else {
+        lines.push(`물가 유지선을 지키려면 연봉이 최소 ${man(d.requiredSalary)}만원(${man(d.gap)}만원 더)은 되어야 해요.`);
+        lines.push("그 차이는 투자나 협상으로 메워야 해요.");
+      }
+    } else {
+      lines.push(headline);
+    }
+
+    lines.push("과거 데이터는 참고 자료일 뿐, 결정은 늘 본인의 몫입니다.");
+    return lines.join("\n");
+  }
+
+  // 결론 카드 타이핑 — 같은 세션 안에서 다시 볼 때도 매번 재생되면
+  // 불필요하게 느껴진다는 피드백이 있어, sessionStorage에 한 번
+  // 재생했다는 표시를 남기고 이후로는 완성된 문장을 바로 보여준다.
+  // (v8 이전에는 스크롤로 카드에 처음 닿을 때 IntersectionObserver로
+  // 트리거했는데, 카드뉴스 덱은 transform으로 카드를 넘기지 실제
+  // 스크롤이 아니라서 그 방식이 안 걸린다. CardDeck이 마지막 카드에
+  // 처음 도달하는 순간 이 로직을 직접 호출한다 — 아래 setupCardDeck 참고.)
+  const FINAL_TYPED_KEY = "sr_finalConclusionTyped";
+  function typeFinalConclusionOnce() {
+    const body = $("#finalBody");
+    const text = buildFinalConclusion();
+    if (sessionStorage.getItem(FINAL_TYPED_KEY)) {
+      body.textContent = text;
+    } else {
+      typewriter(body, text);
+      sessionStorage.setItem(FINAL_TYPED_KEY, "1");
+    }
+  }
+
+  // 목표 자산/타임머신은 카드뉴스 덱이 아니라 예전처럼 독립된 화면이다.
+  // 버튼을 누르면 덱을 숨기고 그 화면을 보여주고, 그 화면 맨 위의
+  // "카드 리포트로 돌아가기"를 누르면 덱으로 복귀해 마지막 카드(결론)에
+  // 이어서 보여준다. renderAll()이 이미 renderGoal()/renderTime()을
+  // 항상 호출해 두므로 내용은 hidden 상태에서도 다 그려져 있다.
+  function setupNextSteps() {
+    function openStandalone(id) {
+      $("#deck").hidden = true;
+      $("#panel-goal").hidden = true;
+      $("#panel-time").hidden = true;
+      const el = $(`#${id}`);
+      el.hidden = false;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    function backToDeck() {
+      $("#panel-goal").hidden = true;
+      $("#panel-time").hidden = true;
+      $("#deck").hidden = false;
+      CardDeck.goToLast();
+      $("#deck").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    $("#revealGoalBtn").addEventListener("click", () => openStandalone("panel-goal"));
+    $("#revealTimeBtn").addEventListener("click", () => openStandalone("panel-time"));
+    $$(".deck-back-btn").forEach((b) => b.addEventListener("click", backToDeck));
+  }
+
+  /* ══════════════ PDF 다운로드 ══════════════
+     CLAUDE.md가 빌드 도구·npm·외부 CDN 추가를 금지하고 있어서(PR
+     자동검사도 외부 CDN <script>를 막는다), html2canvas/jsPDF 같은
+     라이브러리를 새로 끌어오는 대신 브라우저 네이티브 인쇄
+     (window.print())를 쓴다. 사용자가 인쇄 대화상자에서 "대상"을
+     PDF로 저장하면 그게 곧 다운로드다 — 대부분의 브라우저는 이미
+     "PDF로 저장"이 기본 대상이다.
+     라이트모드 강제·카드뉴스 세로 펼침·조작용 UI 숨김은 전부
+     styles.css의 @media print 블록이 담당하고, 여기서는 파일명
+     (document.title을 인쇄 시점에만 잠깐 바꾼다 — 브라우저 인쇄
+     대화상자가 이 값을 파일명 기본값으로 제안한다)과 버튼의 로딩
+     상태만 다룬다. 차트는 SVG라 캡처 타이밍 이슈 자체가 없다. */
+  function downloadPdf(btn, filenameBase) {
+    const originalTitle = document.title;
+    const originalLabel = btn.textContent;
+    const pad = (n) => String(n).padStart(2, "0");
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+
+    btn.disabled = true;
+    btn.textContent = "PDF 만드는 중…";
+
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      document.title = originalTitle;
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+      window.removeEventListener("afterprint", restore);
+    };
+    window.addEventListener("afterprint", restore);
+    // afterprint를 안 쏴 주는 아주 드문 환경을 대비한 안전장치.
+    setTimeout(restore, 8000);
+
+    try {
+      if (typeof window.print !== "function") throw new Error("print unsupported");
+      document.title = `${filenameBase}_${dateStr}`;
+      window.print();
+    } catch (err) {
+      restore();
+      alert("다운로드에 실패했어요. 다시 시도해주세요.");
+    }
+  }
+
+  function setupPdfDownload() {
+    const targets = [
+      ["#downloadReportBtn", "연봉성적표"],
+      ["#downloadGoalBtn", "목표자산계획"],
+      ["#downloadTimeBtn", "자산타임머신"],
+    ];
+    targets.forEach(([sel, name]) => {
+      const btn = $(sel);
+      if (btn) btn.addEventListener("click", () => downloadPdf(btn, name));
+    });
+  }
+
+  /* ══════════════ 카드뉴스 덱 (v8) ══════════════
+     카드 내용은 전혀 모르는 범용 네비게이션 엔진 — .deck-card 엘리먼트
+     목록만 다룬다. renderMine()/renderGap()/renderScore()는 전부
+     $("#id")로 엘리먼트를 찾아 쓰는 구조라 이 함수와 무관하게 그대로
+     동작한다(어느 카드가 감싸든 상관없다).
+
+     이동 방법은 5가지 — 화살표 클릭, 점 클릭(임의 카드로 점프), 좌우
+     화살표 키, 스와이프(Pointer Events), 좌/우 절반 탭. 전부 goTo()
+     하나로 모인다.
+
+     스와이프는 처음 8px 이동까지 축(가로/세로)을 정하지 않고 기다렸다가
+     가로가 더 크면 그때부터 preventDefault해서 카드를 드래그로 옮기고,
+     세로가 더 크면 그대로 둬서 카드 내부 세로 스크롤(콘텐츠가 넘치는
+     카드)이 살아있게 한다.
+
+     좌/우 절반 탭은 별도 오버레이 엘리먼트 없이 뷰포트 클릭을
+     델리게이션한다 — a/button/summary/input/label로 클릭이 떨어지면
+     무시해서 카드 안 토글·버튼·입력과 절대 충돌하지 않는다.
+
+     뒤로가기는 카드 이동마다 history.pushState를 쌓는다(사용자 결정).
+     덱이 처음 열릴 때만 replaceState(새 엔트리 추가 안 함 — 온보딩
+     단계 전환도 히스토리를 안 쌓는 것과 일관). popstate는 덱이 보이는
+     동안에만 반영한다 — 설문 중이거나 목표/타임머신 별도 화면을 보는
+     중에는 무시한다(이 화면들의 전환은 히스토리에 안 엮는다). */
+  function setupCardDeck() {
+    const deckEl = $("#deck");
+    const viewport = $("#deckViewport");
+    const track = $("#deckTrack");
+    const cards = $$(".deck-card");
+    const dotsWrap = $("#deckDots");
+    const prevBtn = $("#deckPrevBtn");
+    const nextBtn = $("#deckNextBtn");
+    const liveRegion = $("#deckLiveRegion");
+    const FINAL_INDEX = cards.length - 1;
+    let index = 0;
+    let finalTyped = false;
+
+    cards.forEach((card, i) => {
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = "deck-dot";
+      dot.setAttribute("role", "tab");
+      dot.setAttribute("aria-label", `${i + 1}번째 카드로 이동`);
+      dot.addEventListener("click", () => goTo(i));
+      dotsWrap.appendChild(dot);
+    });
+    const dots = Array.from(dotsWrap.children);
+
+    // v11: CSS calc(100dvh - 13rem)은 상단바+티커+점 인디케이터 높이를
+    // rem 상수로 어림한 값이라, 상단바 부제목이 줄바꿈되는 화면 폭
+    // (약 861~950px)처럼 실제 헤더 높이가 그 상수와 어긋나는 경우
+    // 뷰포트가 살짝 더 길게 계산되고, 그만큼 카드 아래쪽을 보려고 페이지가
+    // 조금 스크롤되면서 sticky 헤더가 카드 위쪽을 가리는 문제가 있었다.
+    // 지금 이 엘리먼트가 화면에서 실제로 시작하는 지점(getBoundingClientRect)을
+    // 기준으로 남은 높이를 직접 재서 어떤 헤더 높이·줌 배율에서도
+    // 어긋나지 않게 한다.
+    function syncViewportHeight() {
+      if (deckEl.hidden) return;
+      const top = viewport.getBoundingClientRect().top;
+      const available = window.innerHeight - top - 16;
+      viewport.style.height = `${Math.max(360, Math.round(available))}px`;
+    }
+    let resizeRaf = null;
+    window.addEventListener("resize", () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(syncViewportHeight);
+    });
+
+    function syncUI() {
+      track.style.transform = `translateX(${-index * 100}%)`;
+      dots.forEach((d, i) => {
+        d.classList.toggle("is-current", i === index);
+        d.classList.toggle("is-done", i < index);
+      });
+      cards.forEach((c, i) => c.setAttribute("aria-hidden", i === index ? "false" : "true"));
+      prevBtn.disabled = index === 0;
+      nextBtn.disabled = index === FINAL_INDEX;
+      liveRegion.textContent = `카드 ${index + 1} / ${cards.length}`;
+      if (index === FINAL_INDEX && !finalTyped) {
+        finalTyped = true;
+        typeFinalConclusionOnce();
+      }
+    }
+
+    function goTo(i, opts = {}) {
+      index = Math.max(0, Math.min(FINAL_INDEX, i));
+      syncUI();
+      if (!opts.skipHistory) {
+        history.pushState({ deckIndex: index }, "", `#card-${index + 1}`);
+      }
+    }
+    window.goToDeckCard = goTo;
+
+    prevBtn.addEventListener("click", () => goTo(index - 1));
+    nextBtn.addEventListener("click", () => goTo(index + 1));
+
+    document.addEventListener("keydown", (e) => {
+      if (deckEl.hidden) return;
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowRight") goTo(index + 1);
+      else if (e.key === "ArrowLeft") goTo(index - 1);
+    });
+
+    // ---- 스와이프 + 좌우 절반 탭 (Pointer Events, 터치·마우스 공용) ----
+    let dragging = false, axis = null, startX = 0, startY = 0, deltaX = 0, moved = false;
+
+    viewport.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      // 버튼/토글/입력 위에서 시작한 제스처는 스와이프로 가로채지 않는다.
+      // setPointerCapture를 걸면 그 뒤에 오는 호환 click 이벤트까지
+      // viewport로 재타깃되어(스펙 동작) 정작 그 버튼의 클릭 리스너가
+      // 안 불리는 문제가 있었다 — 시작부터 캡처를 안 거는 게 근본 해결.
+      if (e.target.closest("a, button, summary, input, label")) return;
+      dragging = true; axis = null; moved = false;
+      startX = e.clientX; startY = e.clientY; deltaX = 0;
+      track.style.transition = "none";
+      try { viewport.setPointerCapture(e.pointerId); } catch { /* 캡처 실패는 무시 — 드래그 정확도만 약간 떨어진다 */ }
+    });
+
+    viewport.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (axis === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+        axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      }
+      if (axis !== "x") return; // 세로 제스처는 카드 내부 스크롤에 그대로 맡긴다
+      e.preventDefault();
+      moved = true;
+      // 첫 카드에서 이전 방향, 마지막 카드에서 다음 방향으로 드래그해도
+      // 갈 곳이 없다 — 트랙이 살짝 밀렸다 튕겨 돌아오는 어색한 움직임
+      // 대신 그 방향으로는 아예 반응하지 않게 델타를 0으로 막는다.
+      const atFirstGoingPrev = index === 0 && dx > 0;
+      const atLastGoingNext = index === FINAL_INDEX && dx < 0;
+      deltaX = (atFirstGoingPrev || atLastGoingNext) ? 0 : dx;
+      const pct = (deltaX / viewport.clientWidth) * 100;
+      track.style.transform = `translateX(${-index * 100 + pct}%)`;
+    });
+
+    function endDrag() {
+      if (!dragging) return;
+      dragging = false;
+      track.style.transition = "";
+      if (axis === "x") {
+        const threshold = viewport.clientWidth * 0.18;
+        if (deltaX <= -threshold) { goTo(index + 1); return; }
+        if (deltaX >= threshold) { goTo(index - 1); return; }
+      }
+      syncUI(); // 문턱을 못 넘었으면 원래 카드로 스냅
+    }
+    viewport.addEventListener("pointerup", endDrag);
+    viewport.addEventListener("pointercancel", endDrag);
+
+    viewport.addEventListener("click", (e) => {
+      if (moved) { moved = false; return; } // 드래그 직후의 클릭은 탭 이동으로 취급하지 않는다
+      if (e.target.closest("a, button, summary, input, label")) return; // 실제 컨트롤은 원래 동작대로
+      const rect = viewport.getBoundingClientRect();
+      const half = rect.left + rect.width / 2;
+      if (e.clientX < half) goTo(index - 1); else goTo(index + 1);
+    });
+
+    // ---- 마우스 휠: 페이지가 아니라 활성 카드 안에서만 스크롤 ----
+    // .deck-viewport가 overflow:hidden이라 카드 콘텐츠가 남는 공간이
+    // 없어도, 휠 이벤트 자체는 스크롤할 게 없으면 곧장 문서로 새어나가
+    // 카드 밖(푸터 등)까지 스크롤되는 문제가 실제 배포본에서 확인됐다.
+    // 항상 활성 카드의 scrollTop으로 델타를 직접 적용하고 preventDefault해서
+    // "카드 한 장 = 화면 한 장" 밖으로 스크롤이 새지 않게 막는다.
+    viewport.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      cards[index].scrollTop += e.deltaY;
+    }, { passive: false });
+
+    window.addEventListener("popstate", (e) => {
+      if (deckEl.hidden) return;
+      const i = e.state && typeof e.state.deckIndex === "number" ? e.state.deckIndex : 0;
+      index = Math.max(0, Math.min(FINAL_INDEX, i));
+      syncUI();
+    });
+
+    CardDeck.open = function () {
+      index = 0;
+      // "처음부터 다시 입력하기"로 재입력한 뒤 다시 열리는 경우를 포함해,
+      // 덱이 새로 열릴 때마다 "마지막 카드에 처음 도달했다"는 상태를
+      // 다시 무장한다. 이걸 안 하면 재입력 전 한 번이라도 결론 카드를
+      // 봤을 경우 finalTyped가 true로 남아 있어서, 재입력 후 다시
+      // 마지막 카드에 가도 typeFinalConclusionOnce()가 아예 호출되지
+      // 않고 #finalBody에 이전 입력값 기준 문구가 그대로 남는 버그가
+      // 있었다(세션 재사용 시에만 재현 — 새로고침하면 finalTyped 자체가
+      // 초기화돼 안 보였다).
+      finalTyped = false;
+      syncUI();
+      syncViewportHeight();
+      // 열리는 시점엔 폰트·티커 실시간 값 등이 아직 자리를 잡는 중일 수
+      // 있어, 페인트 한 번 지난 뒤 다시 재서 확정한다.
+      requestAnimationFrame(syncViewportHeight);
+      history.replaceState({ deckIndex: 0 }, "", "#card-1");
+    };
+    CardDeck.goToLast = function () {
+      goTo(FINAL_INDEX, { skipHistory: true });
+    };
+
+    syncUI();
+  }
+
+  // 리포트를 스크롤해서 내려갈 때 섹션이 하나씩 나타나게 한다 — 설문
+  // 중엔 패널 자체가 hidden이라 관찰해도 안 걸리다가, 리포트가 공개된
+  // 뒤 스크롤하면서 순서대로 걸린다. 한 번 나타난 블록은 다시 안 건드림
+  // (스크롤을 왔다갔다 할 때마다 깜빡이면 산만하다 — typeFinalConclusionOnce와
+  // 같은 이유). 카드뉴스 덱(.deck-card) 안 콘텐츠는 대상이 아니다 —
+  // .bento 래퍼가 없어서 셀렉터에 애초에 안 걸린다(카드 전환 애니메이션이
+  // 화면이 바뀐다는 연출을 대신한다).
+  function setupScrollReveal() {
+    const targets = $$(".bento > *");
+    if (!targets.length) return;
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-visible");
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.1, rootMargin: "0px 0px -60px 0px" });
+    targets.forEach((el) => observer.observe(el));
+  }
+
+  // 상단 탭 내비게이션이 없어서, 리포트가 길어지면 처음(설문 다시
+  // 입력하기 등)으로 돌아가려면 계속 스크롤해야 한다. 일정 이상
+  // 내려갔을 때만 나타나는 플로팅 버튼으로 보완한다.
+  function setupScrollTopButton() {
+    const btn = $("#scrollTopBtn");
+    let visible = false;
+    const THRESHOLD = 480;
+    const sync = () => {
+      const shouldShow = window.scrollY > THRESHOLD;
+      if (shouldShow === visible) return;
+      visible = shouldShow;
+      btn.hidden = !shouldShow;
+    };
+    document.addEventListener("scroll", sync, { passive: true });
+    sync();
+    btn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  function setupHomeFlow() {
+    const loadingView = $("#homeLoading");
+    const wizardView = $("#homeOnboarding");
+    const steps = $$(".onboarding-step");
+    const progressWrap = $("#onboardProgressWrap");
+    const progressFill = $("#onbProgressFill");
+    const progressText = $("#onbProgressText");
+    let stepIndex = 0;
+    let draft = freshDraft();
+
+    const loadSaved = () => {
+      try { return JSON.parse(localStorage.getItem(ONBOARD_KEY)); } catch { return null; }
+    };
+
+    // 문항 내용에 따라 다음/이전 버튼 높이가 달라질 수 있고, 짧은 화면에서는
+    // 버튼을 누르려고 스크롤한 채로 다음 화면(로딩·요약)으로 넘어갈 수 있다.
+    // 그 상태로 두면 스크롤 위치가 다음 화면의 엉뚱한 지점(그 아래 리포트
+    // 섹션)을 가리키게 되므로, 상태가 바뀔 때마다 홈 섹션 맨 위로 되돌린다.
+    // #panel-home을 scrollIntoView로 스크롤하면 section의 scroll-margin-top
+    // (고정 5rem)만큼만 헤더 자리를 비워두는데, 상단바 부제목이 줄바꿈되는
+    // 특정 화면 폭(약 861~950px)에서는 실제 헤더 높이가 그보다 커진다.
+    // 그 차이만큼 티커 스트립 전체가 고정 헤더 뒤에 가려져 안 보이는
+    // 버그가 있었다. 진짜 목적은 "페이지 맨 위로"이므로 그냥 맨 위로
+    // 스크롤한다 — sticky 헤더는 scrollY=0에서는 절대 겹치지 않는다.
+    function scrollHomeToTop() {
+      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    }
+
+    function showStep(i) {
+      stepIndex = i;
+      steps.forEach((s) => { s.hidden = Number(s.dataset.step) !== i; });
+      progressWrap.hidden = i === 0;
+      if (i > 0) {
+        progressFill.style.width = `${(i / TOTAL_STEPS) * 100}%`;
+        progressText.textContent = `${i} / ${TOTAL_STEPS}`;
+      }
+      // 방금 고른 생활 유형의 평균값을 미리 채워 둔다 — 사용자는 그대로 두거나 고칠 수 있다.
+      if (i === 2) {
+        $("#onbMonthlySpend").value = Math.round(draft.monthlySpend);
+        renderOnbSpendFields();
+        renderOnbSpendDonut();
+      }
+      scrollHomeToTop();
+    }
+
+    function renderSummary() {
+      renderScore();
+      // 설문이 끝나고 포트폴리오가 준비된 뒤에야 리포트 카드뉴스 덱이
+      // 의미가 생기므로 그때 한꺼번에 드러내고, 항상 카드 1(표지)부터
+      // 보여준다.
+      setReportVisible(true);
+      CardDeck.open();
+      scrollHomeToTop();
+    }
+
+    // 실제로는 즉시 계산되지만, 문항에 답한 뒤 결과가 "만들어지는" 느낌을
+    // 잠깐 줘서 다음 화면(리포트)에 무게감을 싣는다.
+    function showLoadingThenSummary() {
+      wizardView.hidden = true;
+      loadingView.hidden = false;
+      scrollHomeToTop();
+      const messages = ["당신의 물가를 계산하는 중…", "실질임금을 진단하는 중…", "리포트를 준비하는 중…"];
+      let i = 0;
+      $("#loadingMsg").textContent = messages[0];
+      const msgTimer = setInterval(() => {
+        i = (i + 1) % messages.length;
+        $("#loadingMsg").textContent = messages[i];
+      }, 550);
+      setTimeout(() => {
+        clearInterval(msgTimer);
+        loadingView.hidden = true;
+        renderSummary();
+      }, 1650);
+    }
+
+    function finish(finalDraft) {
+      localStorage.setItem(ONBOARD_KEY, JSON.stringify(finalDraft));
+      applyOnboardProfile(finalDraft);
+      showLoadingThenSummary();
+    }
+
+    // ---- 진입: 저장된 답이 있으면 온보딩을 건너뛰고 요약만 보여준다 ----
+    const saved = loadSaved();
+    if (saved) {
+      wizardView.hidden = true;
+      applyOnboardProfile(saved);
+      renderSummary();
+    } else {
+      wizardView.hidden = false;
+      showStep(0);
+    }
+
+    // ---- 0 · 인트로 ----
+    $("#onbStart").addEventListener("click", () => showStep(1));
+
+    // ---- 1 · 생활 유형 ----
+    $$("#onbPersonaGrid button").forEach((b) => {
+      b.addEventListener("click", () => {
+        draft.persona = b.dataset.persona;
+        draft.monthlySpend = personaDefaultTotal(draft.persona);
+        draft.spending = roundSpending(PERSONAS[draft.persona].spending);
+        $$("#onbPersonaGrid button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      });
+    });
+    $("#onbNext1").addEventListener("click", () => showStep(2));
+
+    // ---- 2 · 월 생활비 (세부 항목 토글 + 도넛 미리보기) ----
+    // 리포트 "내 물가" 탭이 쓰는 SPEND_GROUPS/scaleSpending을 그대로
+    // draft.spending에 적용한다 — 계산 로직을 새로 만들지 않는다.
+    const draftGroupTotal = (g) => g.members.reduce((sum, id) => sum + (draft.spending[id] || 0), 0);
+
+    function renderOnbSpendFields() {
+      $("#onbSpendFields").innerHTML = SPEND_GROUPS.map((g) => `
+        <div class="spend-row">
+          <label for="onb-sp-${g.id}">
+            <b>${g.name}</b>
+            <small>${g.hint}</small>
+          </label>
+          <span class="input-wrap">
+            <input type="number" id="onb-sp-${g.id}" min="0" step="1" inputmode="numeric" value="${Math.round(draftGroupTotal(g))}">
+            <span>만원</span>
+          </span>
+        </div>`).join("");
+
+      SPEND_GROUPS.forEach((g) => {
+        $(`#onb-sp-${g.id}`).addEventListener("input", (e) => {
+          const nextGroupTotal = Math.max(0, +e.target.value || 0);
+          draft.spending = scaleSpending(draft.spending, nextGroupTotal, g.members);
+          draft.monthlySpend = spendingTotal(draft.spending);
+          $("#onbMonthlySpend").value = Math.round(draft.monthlySpend);
+          renderOnbSpendDonut();
+        });
+      });
+    }
+
+    function renderOnbSpendDonut() {
+      const total = spendingTotal(draft.spending);
+      let acc = 0;
+      const stops = SPEND_GROUPS.map((g) => {
+        const weight = total > 0 ? draftGroupTotal(g) / total : 0;
+        const from = acc * 100, to = (acc + weight) * 100;
+        acc += weight;
+        return `${SPEND_GROUP_COLOR[g.id]} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
+      });
+      $("#onbSpendDonut").style.background =
+        total > 0 ? `conic-gradient(${stops.join(",")})` : "var(--surface-sunk)";
+      $("#onbSpendDonutCenter").innerHTML =
+        `<div style="font-size:.68rem;color:var(--text-muted)">총 생활비</div>
+         <div style="font-size:1.2rem;font-weight:800">${man(total)}만원</div>`;
+      $("#onbSpendLegend").innerHTML = SPEND_GROUPS.map((g) => {
+        const weight = total > 0 ? (draftGroupTotal(g) / total) * 100 : 0;
+        return `<span class="legend-item"><span class="legend-swatch" style="background:${SPEND_GROUP_COLOR[g.id]}"></span>
+          ${g.name} ${weight.toFixed(0)}%</span>`;
+      }).join("");
+    }
+
+    $("#onbMonthlySpend").addEventListener("input", (e) => {
+      const nextTotal = Math.max(0, +e.target.value || 0);
+      draft.spending = scaleSpending(draft.spending, nextTotal);
+      renderOnbSpendFields();
+      renderOnbSpendDonut();
+    });
+
+    $("#onbNext2").addEventListener("click", () => {
+      draft.monthlySpend = Math.max(0, +$("#onbMonthlySpend").value || 0);
+      showStep(3);
+    });
+
+    // ---- 3 · 연봉 (마지막 문항) ----
+    $("#onbFinish").addEventListener("click", () => {
+      draft.curSalary = Math.max(0, +$("#onbCurSalary").value || 0);
+      draft.nextSalary = Math.max(0, +$("#onbNextSalary").value || 0);
+      finish(draft);
+    });
+
+    // ---- 뒤로가기 (모든 문항 공통) ----
+    $$("[data-back]").forEach((b) => {
+      b.addEventListener("click", () => showStep(Math.max(0, stepIndex - 1)));
+    });
+
+    // ---- 요약 화면 ----
+    // 카드 이동은 화살표·점 인디케이터·스와이프만으로 이루어진다(v12 —
+    // 카드마다 있던 "다음 카드 보기" 버튼은 이 셋과 중복이라 없앴다).
+    // "처음부터 다시 입력하기"는 카드 1·마지막 카드 양쪽, 그리고 헤더 로고
+    // 클릭에서도 같은 동작을 하도록 함수로 뽑아 여러 진입점이
+    // 공유한다(v9 — 카드뉴스로 바뀌면서 재입력 경로가 어느 카드에도
+    // 안 보인다는 버그 리포트에
+    // 대응해 진입점을 늘렸다).
+    function performRestart() {
+      localStorage.removeItem(ONBOARD_KEY);
+      setReportVisible(false);
+      draft = freshDraft();
+      $$("#onbPersonaGrid button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.persona === DEFAULT_PERSONA)));
+      wizardView.hidden = false;
+      showStep(0);
+    }
+
+    // 지금까지 입력한 값을 전부 날리는 되돌릴 수 없는 동작이라 한 번 더
+    // 확인한다. window.confirm()은 실행을 동기적으로 막는 네이티브
+    // API라, 카카오톡 등 인앱 브라우저에서 그 다이얼로그 자체를 못
+    // 띄우거나 화면 밖으로 보내버리면 사용자 눈엔 페이지가 완전히
+    // 멈춘 것처럼 보인다 — "처음부터 다시 입력하기 클릭 시 페이지
+    // 멈춤" 버그 리포트와 정확히 일치하는 증상이라, confirm() 대신
+    // 페이지 안 <dialog>로 바꿨다.
+    const restartDialog = $("#restartConfirmDialog");
+    function triggerRestart() {
+      if (restartDialog && typeof restartDialog.showModal === "function") {
+        restartDialog.showModal();
+      } else {
+        // <dialog>를 못 쓰는 아주 오래된 브라우저를 위한 최후의 대체.
+        if (confirm("처음부터 다시 입력할까요? 지금까지 입력한 내용은 모두 사라져요.")) performRestart();
+      }
+    }
+    if (restartDialog) {
+      $("#restartConfirmBtn").addEventListener("click", () => {
+        restartDialog.close();
+        performRestart();
+      });
+      $("#restartCancelBtn").addEventListener("click", () => restartDialog.close());
+      // 카드 안(배경이 아닌 곳)을 눌렀을 때는 안 닫히게, 진짜 바깥
+      // 배경을 눌렀을 때만 취소로 처리한다.
+      restartDialog.addEventListener("click", (e) => {
+        if (e.target === restartDialog) restartDialog.close();
+      });
+    }
+    $$(".deck-restart-link").forEach((b) => b.addEventListener("click", triggerRestart));
+
+    // 헤더 로고는 원래 "#top"으로 스크롤만 했는데, 리포트가 카드뉴스
+    // 덱이 되면서 로고를 눌러도 지금 보던 카드 맨 위로 스크롤될 뿐 설문
+    // 화면으로 돌아갈 방법이 없어졌다는 버그 리포트가 있었다. 덱이 보이는
+    // 동안에는 로고 클릭이 재입력 흐름으로 이어지게 한다 — 설문을 아직
+    // 안 끝냈을 때는(덱이 hidden) 기존처럼 그냥 맨 위로 스크롤한다.
+    $(".brand").addEventListener("click", (e) => {
+      if ($("#deck").hidden) return;
+      e.preventDefault();
+      triggerRestart();
+    });
+  }
+
+  function initTheme() {
+    const saved = localStorage.getItem("theme");
+    if (saved) document.documentElement.setAttribute("data-theme", saved);
+    $("#themeToggle").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      const isDark = cur === "dark" ||
+        (!cur && matchMedia("(prefers-color-scheme: dark)").matches);
+      const next = isDark ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("theme", next);
+      renderAll();
+    });
+  }
+
+  /* ══════════════ 숫자 입력 공통 처리 ══════════════
+     위저드·리포트·동적으로 생성되는 지출 항목까지 <input type="number">가
+     여러 곳에 흩어져 있어, 필드마다 따로 손대는 대신 document 레벨 위임
+     하나로 전부 처리한다. 새로 추가되는 입력(예: 지출 세부 항목)도 별도
+     배선 없이 자동으로 같은 규칙을 탄다. */
+  function setupNumberInputGuards() {
+    // 포커스가 가면 기존 값 전체를 선택해 둔다. 그래야 이어서 숫자를
+    // 치면 바로 덮어써진다 — 안 그러면 "3600"에 "4200"을 입력했을 때
+    // 커서 위치에 그대로 끼어들어 "42003600"처럼 이어붙는다.
+    // readonly 필드는 애초에 타이핑이 막혀 있어 선택해도 의미가 없다.
+    // select()를 focus 핸들러에서 바로 부르면, 마우스 클릭으로 들어온
+    // 경우 브라우저가 곧이어 처리하는 "클릭한 지점에 커서 놓기" 기본
+    // 동작이 뒤따라와 선택을 덮어써 버린다(즉 select()가 무효화된다).
+    // setTimeout으로 한 틱 미뤄서 그 기본 동작이 끝난 뒤에 선택하면
+    // 클릭·Tab 어느 쪽으로 들어와도 항상 전체가 선택된다.
+    document.addEventListener("focusin", (e) => {
+      if (e.target.matches('input[type="number"]:not([readonly])')) {
+        const el = e.target;
+        setTimeout(() => el.select(), 0);
+      }
+    });
+
+    // 필드별 상식적인 상한/하한. 위저드 입력(onbXxx)과 리포트 입력이
+    // 결국 같은 값을 다루므로 접두사를 떼고 하나의 규칙으로 묶는다.
+    // money: true인 필드는 소수점 없이 정수로만 남긴다 — 퍼센트·기간처럼
+    // "돈"이 아닌 숫자(예: 목표 기간)는 그대로 소수 입력을 허용한다.
+    // amount: true인 필드는 실제 "금액"(만원 단위)이라 부호·소수점·지수
+    // 표기(-, ., e)가 나올 일이 없다 — 아래 beforeinput 가드가 이 필드에
+    // 한해 숫자 0~9 외의 입력을 아예 막는다. 목표 기간(년/개월)은 금액이
+    // 아니라 기간이라 이 필터에서 제외한다(0 하나만 입력해도 되는 필드라
+    // 굳이 막을 이유가 적고, 의미상으로도 "금액"이 아니다).
+    const RULES = [
+      { test: (id) => id === "monthlySpend" || id === "onbMonthlySpend", min: 0, max: 5000, label: "월 생활비", money: true, amount: true },
+      { test: (id) => id.startsWith("sp-"), min: 0, max: 3000, label: "지출 항목", money: true, amount: true },
+      { test: (id) => id === "curSalary" || id === "onbCurSalary" || id === "nextSalary" || id === "onbNextSalary", min: 0, max: 100000, label: "연봉", money: true, amount: true },
+      { test: (id) => id === "goalAmount", min: 0, max: 100000, label: "목표 금액", money: true, amount: true },
+      { test: (id) => id === "goalCurrent", min: 0, max: 100000, label: "현재 보유 자산", money: true, amount: true },
+      { test: (id) => id === "goalYears", min: 0, max: 40, label: "목표 기간(년)", money: true },
+      { test: (id) => id === "goalMonths", min: 0, max: 11, label: "목표 기간(개월)", money: true },
+      { test: (id) => id === "goalMonthly", min: 0, max: 5000, label: "월 저축 가능액", money: true, amount: true },
+      { test: (id) => id === "investAmount", min: 0, max: 100000, label: "투자 금액", money: true, amount: true },
+    ];
+
+    // 숫자가 아닌 문자(부호·소수점·"e" 등)는 타이핑이든 붙여넣기든
+    // 애초에 입력란에 들어가지 못하게 막는다. beforeinput은 실제로
+    // 텍스트가 삽입되기 직전에 뜨므로, 지우기·화살표 이동·전체선택
+    // 같은 비삽입 동작(e.data === null)은 건드리지 않는다.
+    document.addEventListener("beforeinput", (e) => {
+      const input = e.target;
+      if (input.tagName !== "INPUT" || input.type !== "number") return;
+      const rule = RULES.find((r) => r.test(input.id));
+      if (!rule || !rule.amount) return;
+      if (e.data != null && /[^0-9]/.test(e.data)) e.preventDefault();
+    });
+    const guardMsgs = new WeakMap();
+    function guardMsgFor(input) {
+      let msg = guardMsgs.get(input);
+      if (msg) return msg;
+      const wrap = input.closest(".input-wrap") || input;
+      msg = document.createElement("p");
+      msg.className = "err-text field-guard-err";
+      msg.hidden = true;
+      wrap.insertAdjacentElement("afterend", msg);
+      guardMsgs.set(input, msg);
+      return msg;
+    }
+
+    // input(글자 하나하나)마다 값을 즉시 clamp하면, 자리수가 큰 숫자를
+    // 지우고 다시 입력하는 도중(예: "10"만 친 시점)처럼 아직 다 안 친
+    // 값이 일시적으로 범위 안팎을 오갈 수 있는데, 그때마다 최댓값으로
+    // 스냅해버리면 입력 자체가 막힌다. 그래서 clamp는 필드를 벗어날 때
+    // (blur) 딱 한 번만 하고, 타이핑 중에는 경고 문구만 보여준다.
+    function rangeInfo(input, rule) {
+      if (input.value === "") return null;
+      const n = Number(input.value);
+      if (Number.isNaN(n)) return null;
+      const bounded = Math.min(rule.max, Math.max(rule.min, n));
+      return { n, bounded, outOfRange: bounded !== n };
+    }
+
+    function updateWarning(input, rule, wrap, msg) {
+      const info = rangeInfo(input, rule);
+      const outOfRange = !!(info && info.outOfRange);
+      msg.hidden = !outOfRange;
+      if (outOfRange) {
+        msg.textContent =
+          `${rule.label}${josa(rule.label, "은", "는")} ${rule.min.toLocaleString("ko-KR")}~${rule.max.toLocaleString("ko-KR")} 사이로 입력할 수 있어요.`;
+      }
+      if (wrap) wrap.classList.toggle("invalid", outOfRange);
+    }
+
+    // 타이핑 중에는 값을 절대 건드리지 않는다 — 범위를 벗어나 있어도
+    // 경고 문구만 갱신하고, 입력 자체는 사용자가 친 그대로 둔다.
+    document.addEventListener("input", (e) => {
+      const input = e.target;
+      if (input.tagName !== "INPUT" || input.type !== "number" || input.readOnly) return;
+      const rule = RULES.find((r) => r.test(input.id));
+      if (!rule) return;
+      updateWarning(input, rule, input.closest(".input-wrap"), guardMsgFor(input));
+    });
+
+    // 필드를 벗어나는 순간에만 실제로 값을 다듬는다(정수 반올림 + 범위
+    // clamp). blur는 버블링하지 않으므로 document 위임은 capture 단계에서
+    // 받아야 한다. 값이 바뀌었으면 input 이벤트를 다시 쏴서, 이 필드를
+    // 구독 중인 계산 로직(월 투자 가능액↔월 저축 가능액 동기화 등)이
+    // 다듬어진 최종값을 반영하게 한다.
+    document.addEventListener("blur", (e) => {
+      const input = e.target;
+      if (input.tagName !== "INPUT" || input.type !== "number" || input.readOnly) return;
+      const rule = RULES.find((r) => r.test(input.id));
+      if (!rule) return;
+      const wrap = input.closest(".input-wrap");
+      const msg = guardMsgFor(input);
+      const info = rangeInfo(input, rule);
+      if (!info) { msg.hidden = true; if (wrap) wrap.classList.remove("invalid"); return; }
+      const clamped = rule.money ? Math.round(info.bounded) : info.bounded;
+      if (clamped !== info.n) {
+        input.value = clamped;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      msg.hidden = true;
+      if (wrap) wrap.classList.remove("invalid");
+    }, true);
+  }
+
+  /* ══════════════ 탭 0 · 내 물가 ══════════════ */
+  const groupTotal = (g) => g.members.reduce((sum, id) => sum + (state.spending[id] || 0), 0);
+
+  // v11: 세부 품목별 금액을 접힌 텍스트 목록 대신 가로 막대그래프로
+  // 기본 펼쳐서 보여준다 — 금액과 비중이 한눈에 비교되도록.
+  // v12: 가로 막대그래프는 비율감이 잘 안 느껴진다는 피드백 — 설문
+  // Q2에서 이미 쓰던 conic-gradient 도넛(onbSpendDonut)과 같은 방식을
+  // 재사용해 비율이 한눈에 비교되게 했다. 범례에 금액과 비중을 함께
+  // 표시한다.
+  function renderSpendChart() {
+    const total = spendingTotal(state.spending);
+    let acc = 0;
+    const stops = SPEND_GROUPS.map((g) => {
+      const weight = total > 0 ? groupTotal(g) / total : 0;
+      const from = acc * 100, to = (acc + weight) * 100;
+      acc += weight;
+      return `${SPEND_GROUP_COLOR[g.id]} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
+    });
+    $("#spendDonut").style.background =
+      total > 0 ? `conic-gradient(${stops.join(",")})` : "var(--surface-sunk)";
+    $("#spendDonutCenter").innerHTML =
+      `<div style="font-size:.7rem;color:var(--text-muted)">총 생활비</div>
+       <div style="font-size:1.3rem;font-weight:800">${man(total)}만원</div>`;
+    $("#spendLegend").innerHTML = SPEND_GROUPS.map((g) => {
+      const amount = groupTotal(g);
+      const weight = total > 0 ? (amount / total) * 100 : 0;
+      return `<span class="legend-item"><span class="legend-swatch" style="background:${SPEND_GROUP_COLOR[g.id]}"></span>
+        ${g.name} ${man(amount)}만원 (${weight.toFixed(0)}%)</span>`;
+    }).join("");
+  }
+
+  function syncSpendingFields(syncTotal = true) {
+    renderSpendChart();
+    if (syncTotal) {
+      $("#monthlySpend").value = Math.round(spendingTotal(state.spending));
+    }
+  }
+
+  function applyPersona(key) {
+    const p = PERSONAS[key];
+    if (!p) return;
+    state.persona = key;
+    state.spending = roundSpending(p.spending);
+    $("#personaLabel").textContent = p.label;
+    syncSpendingFields();
+    renderMine();
+  }
+
+  function setupMineTab() {
+    const cats = state.cpi.categories || [];
+    if (!cats.length) {
+      // 이 시점엔 덱이 아직 hidden이라(설문 전) 그 안에 넣으면 아무도
+      // 못 본다 — boot()의 데이터 로드 실패 처리와 같은 자리(main 맨 위)에
+      // 바로 보이게 띄운다.
+      document.querySelector("main").insertAdjacentHTML("afterbegin",
+        `<div class="load-error">품목별 물가 데이터가 없습니다. 파이프라인을 다시 실행해 주세요.</div>`);
+      return;
+    }
+
+    renderSpendChart();
+
+    // 이 탭의 지출 입력은 이제 전부 readonly라 사용자가 직접 타이핑해서
+    // "input" 이벤트를 쏠 일이 없다. 그래도 이 리스너는 남겨 둔다 —
+    // applyOnboardProfile이 setInputAndFire("#monthlySpend", ...)로
+    // 설문에서 입력한 총액을 프로그램적으로 밀어넣을 때, 그 총액에 맞게
+    // 지출 비중을 재조정(scaleSpending)하는 유일한 통로이기 때문이다.
+    $("#monthlySpend").addEventListener("input", (e) => {
+      const nextTotal = Math.max(0, +e.target.value || 0);
+      const base = spendingTotal(state.spending) > 0
+        ? state.spending
+        : (state.persona ? PERSONAS[state.persona].spending : PERSONAS[DEFAULT_PERSONA].spending);
+      state.spending = scaleSpending(base, nextTotal);
+      syncSpendingFields(false);
+      renderMine();
+    });
+
+    syncSpendingFields();
+    $("#personaLabel").textContent = (PERSONAS[state.persona] || PERSONAS[DEFAULT_PERSONA]).label;
+  }
+
+  /* "비중 × 상승률을 다 더한다"는 말은 식으로만 보면 안 와닿는다.
+     그래서 내가 지금 넣은 숫자로 실제 계산을 한 줄씩 따라가게 보여준다.
+     기여도가 가장 큰 항목 하나를 예로 들고, 마지막에 합이 내 물가라는
+     것까지 이어 준다. */
+  function renderContribMath(grouped, result, official) {
+    const box = $("#contribMath");
+    if (!box) return;
+    const top = grouped.filter((g) => g.amount > 0)[0];
+    if (!top) { box.innerHTML = ""; return; }
+
+    const sum = grouped.reduce((s, g) => s + g.contribution, 0);
+    const diff = result.rate - official;
+    const verdict = Math.abs(diff) < 0.05
+      ? "그래서 내 물가는 평균과 거의 같습니다."
+      : `그래서 내 물가가 평균보다 <b>${Math.abs(diff).toFixed(1)}%p ${diff > 0 ? "높습니다" : "낮습니다"}</b>.`;
+
+    box.innerHTML = `
+      <p class="calc-step"><span class="calc-no">1</span>
+        <b>${top.name}</b>에 월 ${man(top.amount)}만원 — 생활비의
+        <b>${(top.weight * 100).toFixed(0)}%</b>입니다.</p>
+      <p class="calc-step"><span class="calc-no">2</span>
+        그 ${top.name} 물가가 1년 새 <b>${top.rate >= 0 ? "+" : ""}${top.rate.toFixed(1)}%</b> 올랐습니다.</p>
+      <p class="calc-step"><span class="calc-no">3</span>
+        둘을 곱하면 ${(top.weight * 100).toFixed(0)}% × ${top.rate.toFixed(1)}% =
+        <b>${top.contribution >= 0 ? "+" : ""}${top.contribution.toFixed(2)}%p</b> —
+        ${top.name} 하나가 내 물가를 이만큼 밀어올렸습니다.</p>
+      <p class="calc-step calc-last"><span class="calc-no">=</span>
+        나머지 항목도 같은 방식으로 더하면 <b>${sum >= 0 ? "+" : ""}${sum.toFixed(1)}%</b>,
+        이게 내 물가입니다. ${verdict}</p>`;
+  }
+
+  function renderMine() {
+    const cats = state.cpi.categories || [];
+    if (!cats.length) return;
+
+    const spending = state.spending;
+
+    const result = E.personalInflation(spending, cats);
+    const official = state.cpi.latest.yoy;
+
+    if (!result) {
+      state.personalRate = null;
+      $("#mineVerdict").className = "verdict";
+      $("#mineVerdict").textContent = "지출을 하나 이상 입력해 주세요.";
+      $("#officialRateBig").textContent = "—";
+      $("#myRateBig").textContent = "—";
+      $("#myRateDiff").textContent = "—";
+      $("#contribRank").innerHTML = "";
+      $("#contribChart").innerHTML = `<p class="skeleton">월 생활비를 입력하면 항목별 기여도를 보여드립니다.</p>`;
+      return;
+    }
+
+    state.personalRate = result.rate;
+    const diff = result.rate - official;
+
+    // 기여도 분해 — 헤드라인이 "무엇 때문에" 비싼지 가리키는 항목도
+    // 이 그룹 랭킹(아래 "내 물가를 밀어올린 범인"과 같은 5개 그룹) 1위를
+    // 그대로 쓴다 — 카드 두 개가 서로 다른 항목을 "1위"라고 하면 안 되니까.
+    const grouped = E.aggregateByGroup(result.contributions, SPEND_GROUPS)
+      .sort((a, b) => b.contribution - a.contribution);
+    const ranked = grouped.filter((g) => g.amount > 0);
+
+    // "비싸게/저렴하게 산다"는 체감 결론만 있으면 무엇과 비교한 건지
+    // 애매하다는 피드백 — 가장 크게 기여한 항목의 실제 물가상승률을
+    // 공식 평균과 나란히 병기해서, 비교 기준이 문장 하나로 바로
+    // 보이게 한다(diff의 부호와 무관하게 항상 실제 수치만 말하므로
+    // "그래서 더/덜 올랐다"처럼 어긋날 수 있는 단정은 하지 않는다).
+    // v12: "얼마나 비싸게 살고 있나" 카드와 "범인" 카드를 하나로
+    // 합치면서, 예전에 범인 카드 쪽에서 따로 보여주던 "한 달에 약
+    // X만원 더/덜 나가요" 문장이 이 헤드라인과 같은 항목(1위)을 두 번
+    // 말하는 중복이 됐다 — 그 금액 정보만 이 문장에 흡수하고 별도
+    // 문단은 없앴다.
+    const v = $("#mineVerdict");
+    const cause = ranked[0];
+    const monthlyExtra = cause ? cause.amount * (cause.rate / 100) : 0;
+    if (Math.abs(diff) < 0.05) {
+      v.className = "verdict";
+      v.innerHTML = `당신의 지출 구성은 전국 평균과 비슷해서, 체감 물가도 거의 같아요.`;
+    } else if (diff > 0) {
+      v.className = "verdict warn";
+      v.innerHTML = cause
+        ? `당신은 다른 사람들보다 <b>더 비싸게 살고 있어요!</b>
+           가장 크게 영향을 준 <b>${cause.name}</b> 물가가 <b>${cause.rate.toFixed(1)}%</b>
+           올랐어요 (전체 평균 ${official.toFixed(1)}%, 한 달에 약 ${man(Math.abs(monthlyExtra))}만원 더 나가요).`
+        : `당신은 다른 사람들보다 <b>더 비싸게 살고 있어요!</b>`;
+    } else {
+      v.className = "verdict";
+      v.innerHTML = cause
+        ? `당신은 다른 사람들보다 <b>더 저렴하게 살고 있어요!</b>
+           지출 비중이 가장 큰 <b>${cause.name}</b> 물가는 <b>${cause.rate.toFixed(1)}%</b>예요
+           (전체 평균 ${official.toFixed(1)}%).`
+        : `당신은 다른 사람들보다 <b>더 저렴하게 살고 있어요!</b>`;
+    }
+    // v13: "공식 물가 2.8% · 내 물가 2.9%"가 작은 보조 텍스트라 헤드라인
+    // 문장에 묻혀 보인다는 피드백 — 카드의 시각적 중심이 되도록 큰
+    // 숫자로 따로 뺐다(.price-compare, 아이스 아메리카노 카드를 없앤
+    // 자리). 헤드라인 문장은 그대로 아래에 이어져 "왜"를 설명한다.
+    $("#officialRateBig").textContent = `${official.toFixed(1)}%`;
+    $("#myRateBig").textContent = `${result.rate.toFixed(1)}%`;
+    $("#myRateDiff").textContent = `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}%p`;
+    $("#myRateDiff").className = `price-compare-diff ${diff > 0 ? "is-warn" : diff < 0 ? "is-good" : ""}`;
+
+    // 그래프는 12개 실카테고리(top)를 5개 그룹(grouped/ranked, 위에서
+    // 이미 계산)으로 묶어서 보여준다(품목이 너무 많아 읽기 힘들다는
+    // 피드백). 품목이 전체 평균보다 빨리 오르는지는 막대 색(오렌지/
+    // 그린)만으로 표시했었다. 색약 사용자를 위해 방향 기호(▲/▼)도
+    // 라벨에 같이 붙인다.
+    const rankRow = (g, i) => `
+      <li class="rank-row">
+        <span class="rank-no">${i + 1}위</span>
+        <span class="rank-name">${g.name}</span>
+      </li>`;
+    $("#contribRank").innerHTML = ranked.map((g, i) => rankRow(g, i)).join("");
+
+    Charts.contributionChart($("#contribChart"),
+      grouped.filter((g) => g.amount > 0).map((g) => ({
+        ...g, examples: (SPEND_GROUPS.find((s) => s.id === g.id) || {}).examples,
+        hot: g.rate >= official, color: g.rate >= official ? "var(--series-2)" : "var(--series-3)",
+      })));
+    renderContribMath(grouped, result, official);
+    $("#mineSrc").textContent =
+      `OECD 한국 소비자물가 COICOP 12분류 · ${result.month} 기준 · 브라우저에서 실시간 조회`;
+  }
+
+  /* ══════════════ 탭 1 · 실질임금 진단 ══════════════ */
+  function setupGapTab() {
+    ["#curSalary", "#nextSalary"].forEach((sel) => {
+      $(sel).addEventListener("input", () => renderGap());
+    });
+  }
+
+  function readGapInputs() {
+    const cur = Math.max(0, +$("#curSalary").value || 0);
+    const next = Math.max(0, +$("#nextSalary").value || 0);
+    const err = $("#salaryErr");
+    if (cur === 0) {
+      err.textContent = "현재 연봉을 입력해 주세요.";
+      err.hidden = false;
+    } else if (next < cur * 0.5) {
+      err.textContent = "내년 연봉이 현재의 절반 미만입니다. 값을 확인해 주세요.";
+      err.hidden = false;
+    } else {
+      err.hidden = true;
+    }
+    return { cur, next, valid: cur > 0 };
+  }
+
+  // 부족분을 "며칠 더 일해야 하는가"로 환산한다.
+  // 만원 단위 숫자는 잘 안 와닿지만 근무일수는 바로 체감된다.
+  const WORKDAYS_PER_YEAR = 250;  // 주 5일 · 연차·공휴일 제외한 통상 근무일
+  function workdayStat(nextSalary, d) {
+    if (nextSalary <= 0) return "";
+    const perDay = nextSalary / WORKDAYS_PER_YEAR;
+    const days = Math.abs(d.gap) / perDay;
+    if (d.beatsInflation) {
+      return `<div class="stat is-good"><span class="k">벌어둔 시간</span>
+        <span class="v">${days.toFixed(1)}일</span>
+        <span class="s">그만큼 덜 일해도 작년 수준</span></div>`;
+    }
+    return `<div class="stat is-bad"><span class="k">더 일해야 하는 날</span>
+      <span class="v">${days.toFixed(1)}일</span>
+      <span class="s">작년과 같은 생활을 하려면</span></div>`;
+  }
+
+  function renderGap() {
+    const { cur, next, valid } = readGapInputs();
+
+    // 연봉이 0이면 그냥 return 하던 탓에 차트 자리가 빈 칸으로 남았다.
+    // '내 물가' 탭처럼 왜 비어 있는지 알려 준다. 안내 없이 비어 있으면
+    // 사용자는 고장난 걸로 읽는다.
+    if (!valid) {
+      const guide = "현재 연봉을 입력하면 물가와 비교해 보여드립니다.";
+      $("#trendChart").innerHTML = `<p class="skeleton">현재 연봉을 입력하면 격차가 어떻게 벌어지는지 계산합니다.</p>`;
+      $("#trendLegend").innerHTML = "";
+      $("#gapStats").innerHTML = "";
+      $("#negoStats").innerHTML = "";
+      $("#gapVerdict").className = "verdict";
+      $("#gapVerdict").textContent = guide;
+      $("#trendVerdict").className = "verdict";
+      $("#trendVerdict").textContent = guide;
+      $("#negoVerdict").className = "verdict";
+      $("#negoVerdict").textContent = guide;
+      return;
+    }
+
+    const d = E.diagnose({ curSalary: cur, nextSalary: next, inflationPct: state.inflation });
+
+    // KPI
+    const gapCls = d.beatsInflation ? "is-good" : (d.gap > cur * 0.03 ? "is-bad" : "is-warn");
+    $("#gapStats").innerHTML = `
+      <div class="stat"><span class="k">명목 인상액</span>
+        <span class="v">${man(d.nominalRaise)}만원</span>
+        <span class="s">${d.nominalRatePct >= 0 ? "+" : ""}${d.nominalRatePct.toFixed(1)}%</span></div>
+      <div class="stat ${d.realRatePct >= 0 ? "is-good" : "is-bad"}"><span class="k">실질 인상률</span>
+        <span class="v">${d.realRatePct >= 0 ? "+" : ""}${d.realRatePct.toFixed(1)}%</span>
+        <span class="s">명목 − 물가</span></div>
+      <div class="stat ${gapCls}"><span class="k">${d.beatsInflation ? "연간 여유" : "연간 부족분"}</span>
+        <span class="v">${man(Math.abs(d.gap))}만원</span></div>
+      <div class="stat"><span class="k">내년 연봉으로 실제 살 수 있는 만큼</span>
+        <span class="v">${man(d.realValue)}만원</span>
+        <span class="s">올해 물가 기준</span></div>
+      ${workdayStat(next, d)}`;
+
+    const v = $("#gapVerdict");
+    if (d.beatsInflation) {
+      v.className = "verdict";
+      v.innerHTML = `내년 연봉 <b>${man(next)}만원</b>은 물가 유지선(${man(d.requiredSalary)}만원)을
+        <b>${man(-d.gap)}만원 넘어섭니다.</b> 실질 소득이 늘어나는 구간입니다.`;
+    } else {
+      const days = next > 0 ? d.gap / (next / WORKDAYS_PER_YEAR) : 0;
+      v.className = d.gap > cur * 0.03 ? "verdict bad" : "verdict warn";
+      v.innerHTML = `물가를 따라가려면 <b>${man(d.requiredSalary)}만원</b>이 필요한데
+        내년 연봉은 ${man(next)}만원입니다. 연 <b>${man(d.gap)}만원</b>이 부족합니다.
+        <b>작년과 같은 생활을 하려면 ${days.toFixed(1)}일을 더 일해야 하는 셈입니다.</b>`;
+    }
+
+    renderTrend(cur, next, d);
+    renderNegotiation(cur, d);
+  }
+
+  /* 격차는 해마다 벌어진다 — 명목 인상률과 물가가 유지될 때의 두 곡선.
+     (bumyong 프로토타입의 연도별 추이 관점을 실데이터 기준으로 다시 만듦) */
+  function renderTrend(cur, next, d) {
+    const YEARS = 10;
+    const raise = cur > 0 ? (next - cur) / cur : 0;
+    const infl = state.inflation / 100;
+
+    const nominal = [], required = [];
+    for (let y = 0; y <= YEARS; y++) {
+      nominal.push({ x: y, y: cur * Math.pow(1 + raise, y), meta: `${y}년차` });
+      required.push({ x: y, y: cur * Math.pow(1 + infl, y), meta: `${y}년차` });
+    }
+
+    const labels = [];
+    for (let y = 0; y <= YEARS; y += 2) labels.push({ at: y, text: `${y}년` });
+
+    lineChart($("#trendChart"), {
+      series: [
+        { id: "nominal", label: "내 연봉", color: "var(--series-1)", points: nominal },
+        { id: "required", label: "물가 유지선", color: "var(--critical)", dashed: true, points: required },
+      ],
+      xLabels: labels,
+      yFormat: (v) => `${man(v / 1000) / 10}억`,
+    });
+
+    $("#trendLegend").innerHTML =
+      `<span class="legend-item"><span class="legend-swatch" style="background:var(--series-1)"></span>내 연봉 (인상률 ${(raise * 100).toFixed(1)}%)</span>
+       <span class="legend-item"><span class="legend-swatch" style="background:var(--critical)"></span>물가 유지선 (${state.inflation.toFixed(1)}%)</span>`;
+
+    const endGap = required[YEARS].y - nominal[YEARS].y;
+    const v = $("#trendVerdict");
+    if (endGap <= 0) {
+      v.className = "verdict";
+      v.innerHTML = `인상률이 물가를 앞서고 있어 격차가 <b>벌어지지 않습니다.</b>
+        10년 뒤에는 오히려 <b>${man(-endGap)}만원</b> 앞섭니다.`;
+    } else {
+      v.className = "verdict bad";
+      v.innerHTML = `지금 조건이 유지되면 10년 뒤 격차는 <b>연 ${man(endGap)}만원</b>까지 벌어집니다.
+        매년 <b>${(state.inflation - d.nominalRatePct).toFixed(1)}포인트</b>씩 밀리는 게 복리로 쌓인 결과입니다.`;
+    }
+  }
+
+  /* 성향 3개를 나란히 놓는다. 지금까지는 고른 것 하나만 보여서
+     "안정형이 균형형과 뭐가 다른지"를 눌러 가며 비교해야 했다.
+     변동성 %는 안 와닿으므로 "나쁜 해에는 이만큼"으로 번역해 함께 둔다. */
+  function renderRiskCompare() {
+    const box = $("#riskCompare");
+    if (!box) return;
+    const active = state.customWeights ? null : state.goalRisk;
+
+    const rows = Object.keys(state.market.portfolios).map((key) => {
+      const p = E.planOf(state.market, key);
+      return { key, p, bad: E.badYear(p.expected_return, p.expected_volatility) };
+    });
+
+    box.innerHTML = `
+      <div class="mix-head-row">
+        <span></span><span>기대수익</span><span>나쁜 해엔</span><span class="mix-desc-col"></span>
+      </div>
+      ${rows.map(({ key, p, bad }) => `
+        <button type="button" class="mix-row-btn${key === active ? " is-active" : ""}"
+                data-mix-risk="${key}">
+          <span class="mix-label">${p.label}</span>
+          <span class="mix-num good">${pct(p.expected_return)}</span>
+          <span class="mix-num bad">${signPct(bad)}</span>
+          <span class="mix-desc-col">${p.desc}</span>
+        </button>`).join("")}
+      <p class="field-note mix-foot">
+        “나쁜 해엔”은 변동성으로 추정한 대략적인 하락 폭입니다. 실제로는 더 깊을 수 있어요.
+      </p>`;
+
+    $$("#riskCompare [data-mix-risk]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.goalRisk = b.dataset.mixRisk;
+        state.customWeights = null;          // 프리셋을 고르면 직접 조정은 해제
+        renderAll();
+      });
+    });
+  }
+
+  /* 비중을 직접 맞추는 슬라이더. '내 물가'의 지출 슬라이더와 같은 방식이라
+     하나를 올리면 나머지가 비례해서 줄고 합은 항상 100%가 된다. */
+  function renderMixTuner(plan) {
+    const box = $("#mixFields");
+    if (!box || !plan) return;
+
+    const assets = state.market.assets;
+    const weights = Object.fromEntries(assets.map((a) => [a.id, plan.weights[a.id] || 0]));
+
+    box.innerHTML = assets.map((a) => {
+      const w = weights[a.id] || 0;
+      return `<div class="mix-row" style="--slider-color:${colorOf(a.id)}">
+        <div class="mix-head">
+          <span class="legend-swatch" style="background:${colorOf(a.id)}"></span>
+          <span class="mix-name">${a.name}</span>
+          <span class="rate-chip ${a.cagr >= 0.05 ? "rate-hot" : a.cagr <= 0 ? "rate-cool" : "rate-mild"}">${signPct(a.cagr)}</span>
+          <span class="spacer"></span>
+          <span class="mix-pct">${(w * 100).toFixed(0)}%</span>
+        </div>
+        <input type="range" id="mix-${a.id}" min="0" max="100" step="1"
+               value="${(w * 100).toFixed(0)}" aria-label="${a.name} 비중">
+      </div>`;
+    }).join("");
+
+    assets.forEach((a) => {
+      const el = $(`#mix-${a.id}`);
+      if (!el) return;
+      el.addEventListener("input", (e) => {
+        const next = { ...(state.customWeights || weights) };
+        const target = Math.max(0, Math.min(1, (+e.target.value || 0) / 100));
+        const others = Object.keys(next).filter((k) => k !== a.id);
+        const otherSum = others.reduce((s, k) => s + (next[k] || 0), 0);
+        const remaining = 1 - target;
+        if (otherSum <= 0) {
+          others.forEach((k) => { next[k] = remaining / others.length; });
+        } else {
+          others.forEach((k) => { next[k] = (next[k] || 0) / otherSum * remaining; });
+        }
+        next[a.id] = target;
+        state.customWeights = next;
+        renderAll();
+      });
+    });
+
+    $("#mixReset").hidden = !state.customWeights;
+  }
+
+  function renderPlan(monthly, plan, annualGain) {
+    if (!plan) return;
+
+    renderRiskCompare();
+    renderMixTuner(plan);
+
+    // 도넛 (conic-gradient — sangmi 방식)
+    let acc = 0;
+    const stops = plan.items.map((it) => {
+      const from = acc * 100, to = (acc + it.weight) * 100;
+      acc += it.weight;
+      return `${colorOf(it.id)} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
+    });
+    $("#donut").style.background = `conic-gradient(${stops.join(",")})`;
+    $("#donutCenter").innerHTML =
+      `<div style="font-size:.7rem;color:var(--text-muted)">기대수익률</div>
+       <div style="font-size:1.3rem;font-weight:800">${pct(plan.expected_return)}</div>
+       <div style="font-size:.68rem;color:var(--text-muted)">연 ${plan.label}</div>`;
+
+    const real = plan.expected_return - state.inflation / 100;
+    $("#planStats").innerHTML = `
+      <div class="stat"><span class="k">기대 수익률</span><span class="v">${pct(plan.expected_return)}</span>
+        <span class="s">실제 10년 실현 수익 가중평균</span></div>
+      <div class="stat ${real >= 0 ? "is-good" : "is-bad"}"><span class="k">실질 수익률</span>
+        <span class="v">${signPct(real)}</span><span class="s">물가 ${state.inflation.toFixed(1)}% 차감</span></div>
+      <div class="stat"><span class="k">예상 연 수익</span><span class="v">${man(annualGain)}만원</span>
+        <span class="s">월 ${man(monthly)}만원 투자 시</span></div>
+      <div class="stat"><span class="k">예상 변동성</span><span class="v">${pct(plan.expected_volatility)}</span>
+        <span class="s">연 표준편차</span></div>`;
+
+    $("#planLegend").innerHTML = plan.items.map((it) =>
+      `<span class="legend-item"><span class="legend-swatch" style="background:${colorOf(it.id)}"></span>
+       ${it.asset ? it.asset.name : it.id} ${(it.weight * 100).toFixed(0)}%</span>`).join("");
+
+    $("#planTable").innerHTML = plan.items.map((it) => {
+      const a = it.asset;
+      if (!a) return "";
+      const mdd = a.mdd ? signPct(a.mdd.depth) : "—";
+      // 예금은 가격이 아니라 금리 기반이라 근거를 따로 밝힌다.
+      const flag = a.id === "cash"
+        ? ` <span class="risk-badge risk-low">금리 기준</span>`
+        : "";
+      return `<tr>
+        <td><span class="legend-swatch" style="background:${colorOf(it.id)};display:inline-block;margin-right:.4rem"></span>${a.name}${flag}</td>
+        <td class="num">${(it.weight * 100).toFixed(0)}%</td>
+        <td class="num">${signPct(a.cagr)}</td>
+        <td class="num">${a.volatility ? pct(a.volatility) : "—"}</td>
+        <td class="num">${mdd}</td></tr>`;
+    }).join("");
+
+    const src = state.market.assets.find((a) => a.id === "kodex200");
+    $("#planSrc").textContent =
+      `실제 월말 종가 ${src ? src.range[0] : ""}~${src ? src.range[1] : ""} 기준 · ` +
+      `예금은 OECD 한국 3개월 은행간금리 (최근 ${state.market.deposit_rate_latest}%)`;
+  }
+
+  function renderNegotiation(cur, d) {
+    const n = E.negotiate({
+      curSalary: cur, inflationPct: state.inflation,
+      offeredRatePct: d.nominalRatePct, desiredRealRatePct: 1,
+    });
+    const defendAmount = cur * (state.inflation / 100);
+    const offeredAmount = cur * (d.nominalRatePct / 100);
+    const targetAmount = n.targetSalary - cur;
+    const achieved = n.shortfallPp <= 0;
+
+    // v13: 세 금액이 숫자 카드로만 나열돼 있어 한눈에 비교가 안
+    // 된다는 피드백 — 카드 4의 연봉 비교(barChart)와 같은 컴포넌트를
+    // 재사용해 나란히 놓고, "제안받은 인상액" 막대 색으로 목표
+    // 달성 여부를 바로 보여준다(과거 "차이 — 달성" 카드가 하던 역할).
+    barChart($("#negoChart"), [
+      { label: "물가 방어 최소", value: defendAmount, color: "var(--baseline)" },
+      { label: "실질 +1% 목표", value: targetAmount, color: "var(--brand)" },
+      {
+        label: "제안받은 인상액", value: offeredAmount,
+        color: achieved ? "var(--good)" : "var(--critical)",
+        sub: achieved ? "목표 달성" : "목표 미달", subColor: achieved ? "var(--good-text)" : "var(--critical-text)",
+      },
+    ]);
+
+    $("#negoStats").innerHTML = `
+      <div class="stat"><span class="k">물가 방어 최소 인상액</span><span class="v">${man(defendAmount)}만원</span>
+        <span class="s">최소 기준선 (${state.inflation.toFixed(1)}%)</span></div>
+      <div class="stat"><span class="k">실질 +1% 목표 인상액</span><span class="v">${man(targetAmount)}만원</span>
+        <span class="s">목표 연봉 ${man(n.targetSalary)}만원 (${n.targetRatePct.toFixed(1)}%)</span></div>
+      <div class="stat"><span class="k">제안받은 인상액</span><span class="v">${man(offeredAmount)}만원</span>
+        <span class="s">설문에서 입력한 내년 연봉 기준 (${d.nominalRatePct.toFixed(1)}%)</span></div>`;
+
+    // 인쇄용 표 — 화면의 막대그래프(#negoChart)는 정적 인쇄물에서 축 없이
+    // 크기만으로는 세 값을 비교하기 어려워, 같은 값을 표로도 병기한다.
+    const negoTableBody = $("#negoPrintTable tbody");
+    if (negoTableBody) {
+      negoTableBody.innerHTML = `
+        <tr><td>물가 방어 최소 인상액</td><td class="num">${man(defendAmount)}만원</td><td>최소 기준선 (${state.inflation.toFixed(1)}%)</td></tr>
+        <tr><td>실질 +1% 목표 인상액</td><td class="num">${man(targetAmount)}만원</td><td>목표 연봉 ${man(n.targetSalary)}만원 (${n.targetRatePct.toFixed(1)}%)</td></tr>
+        <tr><td>제안받은 인상액</td><td class="num">${man(offeredAmount)}만원</td><td>설문에서 입력한 내년 연봉 기준 (${d.nominalRatePct.toFixed(1)}%)</td></tr>`;
+    }
+
+    const v = $("#negoVerdict");
+    if (achieved) {
+      v.className = "verdict";
+      v.innerHTML = `제안받은 <b>${man(offeredAmount)}만원</b>(${d.nominalRatePct.toFixed(1)}%)은 물가에 실질 +1%를 더한 목표선을 이미 넘었습니다.`;
+    } else {
+      v.className = "verdict warn";
+      v.innerHTML = `협상 테이블에서 말할 숫자는 <b>${man(targetAmount)}만원</b>(연봉 ${man(n.targetSalary)}만원, ${n.targetRatePct.toFixed(1)}%)입니다.
+        물가 방어분 ${man(defendAmount)}만원에 실질 인상 1%를 더한 값이고, 현재 제안과는 ${man(n.shortfallAmount)}만원 차이입니다.`;
+    }
+  }
+
+  /* ══════════════ 탭 2 · 목표 자산 ══════════════ */
+  function setupGoalTab() {
+    ["#goalAmount", "#goalYears", "#goalMonths", "#goalCurrent", "#goalMonthly"].forEach((sel) =>
+      $(sel).addEventListener("input", renderGoal));
+  }
+
+  function renderGoal() {
+    const goal = Math.max(0, +$("#goalAmount").value || 0);
+    const { years, months } = readGoalDuration();
+    const current = Math.max(0, +$("#goalCurrent").value || 0);
+    const monthly = Math.max(0, +$("#goalMonthly").value || 0);
+    $("#goalMonthlyVal").textContent = `${man(monthly)}만원`;
+
+    const err = $("#goalErr");
+    if (goal <= current) {
+      err.textContent = "목표 금액이 현재 보유 자산보다 크지 않습니다.";
+      err.hidden = false;
+    } else { err.hidden = true; }
+
+    // 목표는 설문에서 선택 문항이라 건너뛰기 쉽다. 그때 0으로만 채워
+    // "0만원이면 0만원으로 목표를 0만원 넘어섭니다" 같은 문장이 나왔다.
+    // 고장으로 보이므로, 왜 비었는지와 무엇을 하면 되는지 알려 준다.
+    if (goal <= 0) {
+      const guide = "목표 금액을 입력하면 매달 얼마를 모아야 하는지 계산해 드려요.";
+      $("#goalStats").innerHTML = "";
+      $("#goalScenarioTable").innerHTML = "";
+      $("#growthChart").innerHTML = `<p class="skeleton">${guide}</p>`;
+      $("#goalScenarioChart").innerHTML =
+        `<p class="skeleton">목표를 정하면 투자 성향별로 필요한 저축액을 비교해 드려요.</p>`;
+      $("#goalVerdict").className = "verdict";
+      $("#goalVerdict").textContent = guide;
+      $("#goalRiskNote").textContent = "";
+      return;
+    }
+
+    const plan = activePlan();
+    if (!plan) return;
+    $("#goalRiskNote").textContent =
+      `${plan.desc} 기대수익률 ${pct(plan.expected_return)} (실제 시장 데이터 기준)`;
+    renderPlan(monthly, plan, monthly * 12 * plan.expected_return);
+
+    // 필요 저축액은 올림한다. 내림하면 "100만원이면 된다"고 해놓고
+    // 정작 100만원으로는 목표에 못 닿는 모순이 생긴다.
+    const need = Math.ceil(
+      E.requiredMonthly({ goal, current, months, annualReturn: plan.expected_return })
+    );
+    const path = E.project({ initial: current, monthly, months, annualReturn: plan.expected_return });
+    const projected = path[path.length - 1].value;
+    const diff = projected - goal;
+
+    // 목표 달성 시기 — 목표 기간 안에 이미 닿으면 그 안에서 찾고(더 일찍
+    // 닿을 수도 있다), 못 닿으면 기간을 넘어서(최대 50년) 실제로 언제
+    // 닿는지 다시 찾는다. 둘 다 월 적립액을 그대로 유지한다는 전제다.
+    const hitMonth = diff >= 0
+      ? (path.find((p) => p.value >= goal)?.month ?? months)
+      : E.monthsToGoal({ initial: current, monthly, goal, annualReturn: plan.expected_return });
+    const goalTimingCls = hitMonth == null ? "is-bad" : hitMonth <= months ? "is-good" : "is-warn";
+    const goalTimingValue = hitMonth == null ? "50년 내 달성 어려움" : `${formatDuration(hitMonth)} 후`;
+    const goalTimingSub = hitMonth == null
+      ? "월 저축액을 늘려야 해요"
+      : hitMonth === months
+        ? "목표 기간과 같아요"
+        : hitMonth < months
+          ? `목표보다 ${formatDuration(months - hitMonth)} 빨라요`
+          : `목표보다 ${formatDuration(hitMonth - months)} 늦어요`;
+
+    $("#goalStats").innerHTML = `
+      <div class="stat"><span class="k">필요 월 저축액</span><span class="v">${man(need)}만원</span>
+        <span class="s">${plan.label} 기준</span></div>
+      <div class="stat"><span class="k">현재 계획의 예상 자산</span><span class="v">${man(projected)}만원</span>
+        <span class="s">${formatDuration(months)} 후</span></div>
+      <div class="stat ${diff >= 0 ? "is-good" : "is-bad"}"><span class="k">${diff >= 0 ? "여유" : "부족"}</span>
+        <span class="v">${man(Math.abs(diff))}만원</span>
+        <span class="s">목표 ${man(goal)}만원 대비</span></div>
+      <div class="stat"><span class="k">원금 대비 수익</span>
+        <span class="v">${man(projected - current - monthly * months)}만원</span>
+        <span class="s">복리 효과</span></div>
+      <div class="stat ${goalTimingCls}"><span class="k">목표 달성 시기</span>
+        <span class="v">${goalTimingValue}</span>
+        <span class="s">${goalTimingSub}</span></div>`;
+
+    const v = $("#goalVerdict");
+    if (diff >= 0) {
+      v.className = "verdict";
+      v.innerHTML = `월 <b>${man(monthly)}만원</b>이면 ${formatDuration(months)} 뒤 <b>${man(projected)}만원</b>으로
+        목표를 <b>${man(diff)}만원</b> 넘어섭니다.`;
+    } else {
+      v.className = "verdict warn";
+      v.innerHTML = `목표까지 <b>${man(-diff)}만원</b>이 모자랍니다.
+        월 저축액을 <b>${man(need)}만원</b>으로 올리거나(현재 ${man(monthly)}만원),
+        기간을 늘리는 선택지가 있습니다.`;
+    }
+
+    // 성장 곡선
+    const step = Math.max(1, Math.floor(months / 60));
+    const pts = path.filter((_, i) => i % step === 0 || i === path.length - 1)
+      .map((p) => ({ x: p.month, y: p.value, meta: `${(p.month / 12).toFixed(1)}년차` }));
+    const labels = [];
+    const labelYears = Math.max(years, Math.ceil(months / 12));
+    for (let y = 0; y <= labelYears; y += Math.max(1, Math.round(labelYears / 5))) {
+      labels.push({ at: y * 12, text: `${y}년` });
+    }
+    lineChart($("#growthChart"), {
+      series: [{ id: "growth", label: "예상 자산", color: "var(--brand)", points: pts }],
+      target: { value: goal, label: `목표 ${man(goal)}만원` },
+      xLabels: labels,
+      yFormat: (v) => `${man(v / 100) / 10}천만`,
+      yZeroBase: true,
+    });
+
+    // 성향별 비교
+    const rows = Object.keys(state.market.portfolios).map((key) => {
+      const p = E.planOf(state.market, key);
+      const m = Math.ceil(E.requiredMonthly({ goal, current, months, annualReturn: p.expected_return }));
+      const proj = E.project({ initial: current, monthly, months, annualReturn: p.expected_return });
+      return {
+        key, label: p.label, color: key === state.goalRisk ? "var(--brand)" : "var(--baseline)",
+        value: m, expected: p.expected_return,
+        projected: proj[proj.length - 1].value,
+        note: `기대수익률 ${pct(p.expected_return)}`,
+      };
+    });
+    hBarChart($("#goalScenarioChart"), rows);
+    $("#goalScenarioTable").innerHTML = rows.map((r) => `
+      <tr${r.key === state.goalRisk ? ' style="font-weight:700"' : ""}>
+        <td>${r.label}</td><td class="num">${pct(r.expected)}</td>
+        <td class="num">${man(r.value)}만원</td><td class="num">${man(r.projected)}만원</td></tr>`).join("");
+  }
+
+  /* ══════════════ 탭 3 · 자산 타임머신 ══════════════ */
+  function setupTimeTab() {
+    // 예금은 '그때 샀다면' 비교 대상이 아니라 기준선이므로 목록에서 뺀다.
+    const assets = state.market.assets.filter((a) => a.id !== "cash");
+    const allMonths = assets.flatMap((a) => Object.keys(a.index || {}));
+    const minMonth = allMonths.sort()[0];
+    const maxMonth = allMonths.sort()[allMonths.length - 1];
+
+    const input = $("#startMonth");
+    input.min = minMonth;
+    input.max = E.addMonths(maxMonth, -12);
+    state.startMonth = E.addMonths(maxMonth, -60); // 기본 5년 전
+    if (state.startMonth < minMonth) state.startMonth = minMonth;
+    input.value = state.startMonth;
+
+    input.addEventListener("input", () => {
+      if (input.value) { state.startMonth = input.value; renderTime(); }
+    });
+    $("#investAmount").addEventListener("input", renderTime);
+
+    function renderPicksUI() {
+      const currentPickedAssets = assets.filter((a) => state.picks.has(a.id));
+      $("#assetPicks").innerHTML = currentPickedAssets.map((a) => `
+        <label class="pick" style="display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .6rem;background:var(--surface-1);border:1px solid var(--border);border-radius:20px;font-size:.82rem;margin-right:.3rem;margin-bottom:.4rem;cursor:pointer;">
+          <input type="checkbox" value="${a.id}" checked style="cursor:pointer">
+          <span class="dot" style="background:${colorOf(a.id)}"></span>${a.name}
+        </label>`).join("");
+
+      $$("#assetPicks input").forEach((box) => {
+        box.addEventListener("change", () => {
+          if (box.checked) state.picks.add(box.value);
+          else state.picks.delete(box.value);
+          renderPicksUI();
+          renderTime();
+        });
+      });
+    }
+
+    // 종목 검색 UI 바인딩
+    const searchInput = $("#timeSearchInput");
+    const searchDropdown = $("#timeSearchDropdown");
+
+    if (searchInput && searchDropdown) {
+      let debounceTimer = null;
+
+      async function fetchRealtimeSearch(query) {
+        try {
+          let res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+          if (!res.ok) {
+            const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent('https://query1.finance.yahoo.com/v1/finance/search?q=' + query)}`;
+            res = await fetch(proxyUrl);
+          }
+          const data = await res.json();
+          const quotes = data.quotes || [];
+          return quotes.map(q => ({
+            id: q.symbol.toLowerCase().replace(/[^a-z0-9]/g, '_'),
+            symbol: q.symbol,
+            name: q.longname || q.shortname || q.symbol,
+            category: q.quoteType === 'EQUITY' ? '주식' : (q.quoteType === 'ETF' ? 'ETF' : (q.quoteType === 'CRYPTOCURRENCY' ? '암호화폐' : '지수/원자재')),
+            desc: `${q.exchDisp || q.exchange || ''} · ${q.symbol}`,
+            isLiveRemote: true
+          }));
+        } catch (e) {
+          return [];
+        }
+      }
+
+      async function fetchRealtimeChart(assetItem) {
+        try {
+          let res = await fetch(`/api/chart?symbol=${encodeURIComponent(assetItem.symbol)}`);
+          if (res.ok) {
+            return await res.json();
+          }
+          const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/' + assetItem.symbol + '?range=10y&interval=1mo')}`;
+          const rawRes = await fetch(proxyUrl);
+          const rawData = await rawRes.json();
+          const result = rawData.chart?.result?.[0];
+          if (!result) return null;
+
+          const meta = result.meta || {};
+          const timestamps = result.timestamp || [];
+          const closes = result.indicators?.quote?.[0]?.close || [];
+          const livePrice = meta.regularMarketPrice || (closes.length ? closes[closes.length - 1] : 100);
+
+          const indexMap = {};
+          let basePrice = null;
+
+          timestamps.forEach((ts, idx) => {
+            const price = closes[idx];
+            if (price != null && !isNaN(price)) {
+              const date = new Date(ts * 1000);
+              const ym = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+              if (basePrice == null) basePrice = price;
+              indexMap[ym] = Number(((price / basePrice) * 100).toFixed(2));
+            }
+          });
+
+          const now = new Date();
+          const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+          if (basePrice != null && basePrice > 0) {
+            indexMap[currentYM] = Number(((livePrice / basePrice) * 100).toFixed(2));
+          }
+
+          const dates = Object.keys(indexMap).sort();
+          const firstVal = indexMap[dates[0]] || 100;
+          const lastVal = indexMap[dates[dates.length - 1]] || 100;
+          const totalReturn = (lastVal - firstVal) / firstVal;
+          const years = dates.length / 12 || 1;
+          const cagr = Number((Math.pow(1 + totalReturn, 1 / years) - 1).toFixed(4));
+
+          let peak = -Infinity, maxMdd = 0;
+          dates.forEach(d => {
+            const val = indexMap[d];
+            if (val > peak) peak = val;
+            const dd = (val - peak) / peak;
+            if (dd < maxMdd) maxMdd = dd;
+          });
+
+          return {
+            id: assetItem.id,
+            symbol: meta.symbol || assetItem.symbol,
+            name: meta.longName || meta.shortName || assetItem.name,
+            category: assetItem.category || "자산",
+            currency: meta.currency || "USD",
+            live_price: livePrice,
+            cagr: cagr,
+            volatility: 0.25,
+            mdd: { depth: Number(maxMdd.toFixed(4)) },
+            index: indexMap
+          };
+        } catch (err) {
+          console.error("Live Chart fetch failed:", err);
+          return null;
+        }
+      }
+
+      function showDropdownList(matches) {
+        if (!matches.length) {
+          searchDropdown.innerHTML = `<div class="dropdown-empty" style="padding:1rem;text-align:center;color:var(--text-muted);font-size:.85rem;">일치하는 종목이 없습니다</div>`;
+          searchDropdown.hidden = false;
+          return;
+        }
+
+        searchDropdown.innerHTML = matches.map((a) => {
+          const isPicked = state.picks.has(a.id);
+          const catTag = a.category ? `${a.category}` : '자산';
+          const symbolTag = a.symbol || a.id.toUpperCase();
+          const priceText = a.live_price ? (a.currency === 'KRW' ? `₩${Number(a.live_price).toLocaleString()}` : `$${Number(a.live_price).toLocaleString()}`) : '';
+
+          return `
+            <div class="gf-item ${isPicked ? 'is-selected' : ''}" data-id="${a.id}" data-symbol="${a.symbol || ''}">
+              <div class="gf-item-left">
+                <span class="gf-ticker-badge">${catTag}</span>
+                <div>
+                  <div class="gf-item-name">${a.name}</div>
+                  <div class="gf-item-sub">${symbolTag} · ${a.desc || ''}</div>
+                </div>
+              </div>
+              <div class="gf-item-right">
+                ${priceText ? `<span class="gf-live-price">${priceText}</span>` : ''}
+                <button type="button" class="gf-add-btn" style="${isPicked ? 'background:var(--text-muted)' : ''}">${isPicked ? '✓ 선택됨' : '+ 추가'}</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        searchDropdown.hidden = false;
+
+        searchDropdown.querySelectorAll(".gf-item").forEach((el) => {
+          el.addEventListener("click", async () => {
+            const id = el.getAttribute("data-id");
+            const symbol = el.getAttribute("data-symbol");
+
+            let existing = state.market.assets.find(a => a.id === id || a.symbol === symbol);
+
+            if (!existing && symbol) {
+              const btn = el.querySelector('.gf-add-btn');
+              if (btn) btn.textContent = '로딩 중...';
+              const liveAsset = await fetchRealtimeChart({ id, symbol, name: id, category: '실시간' });
+              if (liveAsset) {
+                state.market.assets.push(liveAsset);
+                existing = liveAsset;
+                if (!ASSET_COLOR[id]) {
+                  const hue = (state.market.assets.length * 57) % 360;
+                  ASSET_COLOR[id] = `hsl(${hue}, 70%, 55%)`;
+                }
+              }
+            }
+
+            const targetId = existing ? existing.id : id;
+
+            if (state.picks.has(targetId)) {
+              state.picks.delete(targetId);
+            } else {
+              state.picks.add(targetId);
+            }
+            searchInput.value = "";
+            searchDropdown.hidden = true;
+            renderPicksUI();
+            renderTime();
+          });
+        });
+      }
+
+      // Google Finance 스타일 퀵 필 버튼 이벤트 연동
+      document.querySelectorAll(".gf-pill").forEach((pillBtn) => {
+        pillBtn.addEventListener("click", async () => {
+          const symbol = pillBtn.getAttribute("data-symbol");
+          if (!symbol) return;
+
+          let existing = state.market.assets.find(a => a.id === symbol || a.symbol === symbol);
+
+          if (!existing) {
+            pillBtn.style.opacity = '0.6';
+            const liveAsset = await fetchRealtimeChart({ id: symbol, symbol, name: pillBtn.textContent, category: '실시간' });
+            pillBtn.style.opacity = '1';
+            if (liveAsset) {
+              state.market.assets.push(liveAsset);
+              existing = liveAsset;
+              if (!ASSET_COLOR[liveAsset.id]) {
+                const hue = (state.market.assets.length * 57) % 360;
+                ASSET_COLOR[liveAsset.id] = `hsl(${hue}, 70%, 55%)`;
+              }
+            }
+          }
+
+          const targetId = existing ? existing.id : symbol;
+          if (state.picks.has(targetId)) {
+            state.picks.delete(targetId);
+          } else {
+            state.picks.add(targetId);
+          }
+          renderPicksUI();
+          renderTime();
+        });
+      });
+
+      function filterAsset(a, query) {
+        if (!query) return true;
+        const name = (a.name || "").toLowerCase();
+        const symbol = (a.symbol || "").toLowerCase();
+        const category = (a.category || "").toLowerCase();
+        const desc = (a.desc || "").toLowerCase();
+        const kwList = (a.keywords || []).map((k) => String(k).toLowerCase());
+        return name.includes(query) || symbol.includes(query) || category.includes(query) || desc.includes(query) || kwList.some((k) => k.includes(query));
+      }
+
+      searchInput.addEventListener("focus", () => {
+        const query = searchInput.value.trim().toLowerCase();
+        const matches = assets.filter((a) => filterAsset(a, query));
+        showDropdownList(matches);
+      });
+
+      searchInput.addEventListener("input", (e) => {
+        clearTimeout(debounceTimer);
+        const query = e.target.value.trim().toLowerCase();
+        debounceTimer = setTimeout(async () => {
+          let matches = assets.filter((a) => filterAsset(a, query));
+          if (query.length >= 2) {
+            const remoteMatches = await fetchRealtimeSearch(query);
+            const existingSymbols = new Set(matches.map(m => (m.symbol || '').toLowerCase()));
+            remoteMatches.forEach(rm => {
+              if (rm.symbol && !existingSymbols.has(rm.symbol.toLowerCase())) {
+                matches.push(rm);
+              }
+            });
+          }
+          showDropdownList(matches);
+        }, 200);
+      });
+
+      document.addEventListener("click", (e) => {
+        if (!searchInput.contains(e.target) && !searchDropdown.contains(e.target)) {
+          searchDropdown.hidden = true;
+        }
+      });
+    }
+
+    renderPicksUI();
+  }
+
+  function renderTime() {
+    const amount = Math.max(0, +$("#investAmount").value || 0);
+    const start = state.startMonth;
+    const picked = state.market.assets.filter((a) => state.picks.has(a.id));
+
+    if (!picked.length) {
+      $("#timeStats").innerHTML = "";
+      $("#timeChart").innerHTML = `<p class="skeleton">자산을 하나 이상 선택해 주세요.</p>`;
+      $("#timeTable").innerHTML = "";
+      $("#timeVerdict").textContent = "—";
+      $("#timeLegend").innerHTML = "";
+      $("#timingTable").innerHTML = "";
+      $("#timingVerdict").textContent = "자산을 하나 이상 선택해 주세요.";
+      return;
+    }
+
+    const results = picked.map((a) => ({ asset: a, bt: E.backtest(a, start, amount) }))
+      .filter((r) => r.bt);
+    if (!results.length) {
+      $("#timeChart").innerHTML = `<p class="skeleton">투자금액을 입력하고, 데이터가 있는 시작 시점을 골라 주세요.</p>`;
+      $("#timingTable").innerHTML = "";
+      $("#timingVerdict").textContent = "계산할 수 있는 실제 관측치가 없습니다.";
+      return;
+    }
+
+    const infl = E.inflationPath(state.cpi.index, start, amount);
+    const sorted = [...results].sort((a, b) => b.bt.finalValue - a.bt.finalValue);
+    const best = sorted[0], worst = sorted[sorted.length - 1];
+    const years = best.bt.years;
+
+    // KPI
+    $("#timeStats").innerHTML = `
+      <div class="stat"><span class="k">투자 기간</span><span class="v">${years.toFixed(1)}년</span>
+        <span class="s">${E.monthLabel(start)} 시작</span></div>
+      <div class="stat is-good"><span class="k">가장 많이 오른 자산</span>
+        <span class="v">${man(best.bt.finalValue)}만원</span>
+        <span class="s">${best.asset.name} ${signPct(best.bt.totalReturn)}</span></div>
+      <div class="stat"><span class="k">가장 적게 오른 자산</span>
+        <span class="v">${man(worst.bt.finalValue)}만원</span>
+        <span class="s">${worst.asset.name} ${signPct(worst.bt.totalReturn)}</span></div>
+      <div class="stat"><span class="k">물가만큼만 올랐다면</span>
+        <span class="v">${infl ? man(infl.path[infl.path.length - 1].value) : "—"}만원</span>
+        <span class="s">같은 기간 소비자물가</span></div>`;
+
+    // 결론 문장
+    const inflFinal = infl ? infl.path[infl.path.length - 1].value : null;
+    const beat = inflFinal ? results.filter((r) => r.bt.finalValue > inflFinal) : [];
+    const v = $("#timeVerdict");
+    v.className = "verdict";
+    v.innerHTML = `${E.monthLabel(start)}에 <b>${man(amount)}만원</b>을 넣었다면,
+      ${best.asset.name}은 지금 <b>${man(best.bt.finalValue)}만원</b>입니다
+      (연평균 ${signPct(best.bt.cagr)}, 최대 낙폭 ${signPct(best.bt.mdd)}).
+      선택한 ${results.length}개 중 <b>${beat.length}개</b>가 같은 기간 물가상승을 이겼습니다.
+      다만 이것은 선택한 한 시작 달의 기록이지, 앞으로의 수익을 약속하는 숫자는 아닙니다.`;
+
+    // 차트
+    const series = results.map((r) => ({
+      id: r.asset.id, label: r.asset.name, color: colorOf(r.asset.id),
+      points: r.bt.path.map((p) => ({ x: E.monthToNum(p.month), y: p.value, meta: E.monthLabel(p.month) })),
+    }));
+    if (infl) {
+      series.push({
+        id: "cpi", label: "소비자물가", color: "var(--text-muted)", dashed: true,
+        points: infl.path.map((p) => ({ x: E.monthToNum(p.month), y: p.value, meta: E.monthLabel(p.month) })),
+      });
+    }
+
+    const xs = series.flatMap((s) => s.points.map((p) => p.x));
+    const x0 = Math.min(...xs), x1 = Math.max(...xs);
+    const labels = [];
+    const stepM = Math.max(12, Math.round((x1 - x0) / 5 / 12) * 12);
+    for (let x = x0; x <= x1; x += stepM) {
+      labels.push({ at: x, text: `${Math.floor(x / 12)}` });
+    }
+
+    lineChart($("#timeChart"), {
+      series, xLabels: labels,
+      yFormat: (val) => `${man(val)}만`,
+      yZeroBase: true,
+    });
+
+    $("#timeLegend").innerHTML = series.map((s) =>
+      `<span class="legend-item"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span>`
+    ).join("");
+
+    $("#timeSrc").textContent =
+      `Yahoo Finance 월말 종가 · 물가는 OECD 한국 CPI · 스냅샷 ${state.market.source_fetched_at.slice(0, 10)}`;
+
+    // 표
+    $("#timeTable").innerHTML = sorted.map((r) => `
+      <tr>
+        <td><span class="legend-swatch" style="background:${colorOf(r.asset.id)};display:inline-block;margin-right:.4rem"></span>${r.asset.name}
+          ${r.asset.krw_converted ? '<span class="risk-badge risk-mid">원화환산</span>' : ""}</td>
+        <td class="num">${signPct(r.bt.totalReturn)}</td>
+        <td class="num">${signPct(r.bt.cagr)}</td>
+        <td class="num">${pct(r.asset.volatility)}</td>
+        <td class="num">${signPct(r.bt.mdd)}</td></tr>`).join("");
+
+    renderTiming(results, amount, start);
+    renderDashboard();
+  }
+
+  function renderTiming(results, amount, start) {
+    const windows = results.map((r) => ({
+      asset: r.asset,
+      result: E.backtestWindow(r.asset, start, amount, 6),
+    })).filter((item) => item.result);
+
+    if (!windows.length) {
+      $("#timingTable").innerHTML = "";
+      $("#timingVerdict").textContent = "앞뒤 기간을 비교할 관측치가 충분하지 않습니다.";
+      return;
+    }
+
+    $("#timingTable").innerHTML = windows.map(({ asset, result }) => {
+      const delta = result.selected == null ? null : result.selected / result.median - 1;
+      const tag = delta == null ? "—" :
+        (Math.abs(delta) < 0.03 ? "중앙값과 비슷" : (delta > 0 ? `중앙값보다 +${(delta * 100).toFixed(1)}%` : `중앙값보다 ${(delta * 100).toFixed(1)}%`));
+      return `<tr>
+        <td>${asset.name}<span class="table-sub">실제 시작 달 ${result.count}개</span></td>
+        <td class="num">${man(result.min)}~${man(result.max)}만원</td>
+        <td class="num">${man(result.median)}만원</td>
+        <td class="num">${man(result.selected)}만원<span class="table-sub">${tag}</span></td>
+      </tr>`;
+    }).join("");
+
+    const sensitive = [...windows].sort((a, b) =>
+      ((b.result.max - b.result.min) / b.result.median) -
+      ((a.result.max - a.result.min) / a.result.median))[0];
+    const spread = (sensitive.result.max - sensitive.result.min) / sensitive.result.median;
+    $("#timingVerdict").innerHTML = `<b>${sensitive.asset.name}</b>은 시작 달을 앞뒤 6개월만 옮겨도
+      지금 가치가 <b>${man(sensitive.result.min)}만~${man(sensitive.result.max)}만원</b>으로 달라집니다
+      (중앙값 대비 범위 ${(spread * 100).toFixed(0)}%). 따라서 가장 좋은 한 날짜보다 <b>범위와 중앙값</b>을 함께 보는 편이 안전합니다.`;
+  }
+
+  /* ══════════════ 계산 근거 ══════════════ */
+  function renderBasis() {
+    const personaSource = {
+      name: "국가데이터처 가계동향조사",
+      use: "생활 유형별 월평균 소비지출 시작값",
+      url: PERSONA_DATA.source.url,
+      reference: true,
+    };
+    const sources = [...state.meta.sources, personaSource];
+    $("#srcList").innerHTML = sources.map((s) => {
+      const badge = s.reference
+        ? '<span class="risk-badge risk-low">공식 통계 기준값</span>'
+        : (s.live_in_browser
+          ? '<span class="risk-badge risk-low">브라우저에서 실시간 조회</span>'
+          : `<span class="risk-badge risk-mid">일 1회 스냅샷</span> <span style="color:var(--text-muted)">${s.reason || ""}</span>`);
+      return `<li><strong><a href="${s.url}">${s.name} ↗</a></strong>
+        — ${s.use} ${badge}</li>`;
+    }).join("");
+
+    const clean = state.meta.notes || [];
+    $("#cleanList").innerHTML = clean.length
+      ? clean.map((n) => `<li>${n}</li>`).join("")
+      : `<li>이번 수집분에서 제외된 값은 없습니다.</li>`;
+
+    $("#assumeList").innerHTML = state.meta.assumptions.map((a) => `<li>${a}</li>`).join("");
+
+    const gen = new Date(state.meta.generated_at);
+    $("#buildInfo").classList.remove("skeleton-bar");
+    $("#buildInfo").textContent =
+      `데이터 갱신 ${gen.toLocaleString("ko-KR")} · 물가·환율·비트코인은 실시간 조회, 시세 시계열은 주 1회 수집한 스냅샷입니다.`;
+  }
+
+  /* ══════════════ 전체 렌더 ══════════════ */
+  // 인쇄(PDF) 문서 맨 위에만 보이는 제목·생성일·요약 한 줄 — 화면에는
+  // .print-only가 항상 숨긴다. 새 계산 없이 이미 화면에 있는 값만
+  // 다시 읽어서 문장으로 합친다.
+  function renderPrintMeta() {
+    const today = new Date();
+    const dateStr = `${today.getFullYear()}년 ${today.getMonth() + 1}월 ${today.getDate()}일 생성`;
+
+    const reportMeta = $("#printMetaReport");
+    if (reportMeta) {
+      const persona = $("#personaLabel")?.textContent || "—";
+      const cur = Math.max(0, +$("#curSalary").value || 0);
+      const next = Math.max(0, +$("#nextSalary").value || 0);
+      reportMeta.textContent = cur > 0
+        ? `가구 유형: ${persona} · 현재 연봉 ${man(cur)}만원 · 내년 예상 연봉 ${man(next)}만원 · ${dateStr}`
+        : dateStr;
+    }
+
+    const goalMeta = $("#printMetaGoal");
+    if (goalMeta) {
+      const goal = Math.max(0, +$("#goalAmount").value || 0);
+      const { years, months } = readGoalDuration();
+      goalMeta.textContent = goal > 0
+        ? `목표 금액 ${man(goal)}만원 · 목표 기간 ${years}년 ${months}개월 · ${dateStr}`
+        : dateStr;
+    }
+
+    const timeMeta = $("#printMetaTime");
+    if (timeMeta) {
+      const amount = Math.max(0, +$("#investAmount").value || 0);
+      const assetNames = state.market
+        ? state.market.assets.filter((a) => state.picks.has(a.id)).map((a) => a.name).join(", ")
+        : "";
+      timeMeta.textContent = state.startMonth
+        ? `투자 시작 ${E.monthLabel(state.startMonth)} · 투자 금액 ${man(amount)}만원${assetNames ? ` · 비교 자산 ${assetNames}` : ""} · ${dateStr}`
+        : dateStr;
+    }
+  }
+
+  /* ══════════════ 8번 한번에 보기 종합 대시보드 ══════════════ */
+  function renderDashboard() {
+    if (!state.market) return;
+
+    // 1. CPI / 내 물가 KPI
+    const cpiEl = $("#dashCpiKpi");
+    const cpiSub = $("#dashCpiSub");
+    if (cpiEl && cpiSub) {
+      const myRate = state.computed?.myInflationRate;
+      if (myRate != null) {
+        cpiEl.textContent = signPct(myRate);
+        cpiSub.textContent = `공식 CPI 대비 ${(myRate * 100 - (state.cpi?.latest_yoy || 2.5)).toFixed(1)}%p 차이`;
+      } else {
+        cpiEl.textContent = `${(state.cpi?.latest_yoy || 2.5).toFixed(1)}%`;
+        cpiSub.textContent = "공식 소비자물가 상승률 기준";
+      }
+    }
+
+    // 2. 실질임금 KPI
+    const wageEl = $("#dashWageKpi");
+    const wageSub = $("#dashWageSub");
+    if (wageEl && wageSub) {
+      const cur = Math.max(0, +$("#curSalary")?.value || 0);
+      const next = Math.max(0, +$("#nextSalary")?.value || 0);
+      if (cur > 0 && next > 0) {
+        const nominalIncrease = (next - cur) / cur;
+        wageEl.textContent = signPct(nominalIncrease);
+        wageSub.textContent = `연봉 ${man(cur)}만원 ➔ ${man(next)}만원 변경 반영`;
+      } else {
+        wageEl.textContent = "—";
+        wageSub.textContent = "임금 진단 탭에서 연봉을 입력해 주세요";
+      }
+    }
+
+    // 3. 10년 최고 자산 및 요약 표
+    const bestEl = $("#dashBestKpi");
+    const bestSub = $("#dashBestSub");
+    const dashTable = $("#dashTableBody");
+
+    const amount = Math.max(0, +$("#investAmount")?.value || 1000);
+    const start = state.startMonth || "2019-08";
+    const picked = state.market.assets.filter((a) => state.picks.has(a.id));
+
+    if (picked.length) {
+      const results = picked.map((a) => ({ asset: a, bt: E.backtest(a, start, amount) }))
+        .filter((r) => r.bt)
+        .sort((a, b) => b.bt.finalValue - a.bt.finalValue);
+
+      if (results.length) {
+        const best = results[0];
+        if (bestEl) bestEl.textContent = best.asset.name;
+        if (bestSub) bestSub.textContent = `10년 총 수익률 ${signPct(best.bt.totalReturn)} (CAGR ${signPct(best.bt.cagr)})`;
+
+        if (dashTable) {
+          dashTable.innerHTML = results.map((r) => `
+            <tr>
+              <td><strong>${r.asset.name}</strong> <small style="color:var(--text-muted)">(${r.asset.symbol || ''})</small></td>
+              <td class="num">${signPct(r.bt.totalReturn)}</td>
+              <td class="num">${signPct(r.bt.cagr)}</td>
+              <td class="num">${pct(r.asset.volatility)}</td>
+              <td class="num" style="color:var(--critical-text)">${signPct(r.bt.mdd)}</td>
+            </tr>
+          `).join("");
+        }
+      }
+    } else if (dashTable) {
+      if (bestEl) bestEl.textContent = "—";
+      if (bestSub) bestSub.textContent = "자산을 선택해 주세요";
+      dashTable.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:1rem;color:var(--text-muted);">자산 타임머신에서 자산을 선택하면 대시보드가 업데이트됩니다.</td></tr>`;
+    }
+  }
+
+  function renderAll() {
+    if (!state.market) return;
+    renderMine();
+    renderGap();
+    renderGoal();
+    renderTime();
+    renderDashboard();
+    renderPrintMeta();
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();
